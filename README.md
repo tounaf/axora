@@ -155,6 +155,7 @@ axora/
 - [Adaptateur LLM Google Gemini / AI Studio (v1.9)](axora_1.9-Adaptateur_LLM_Gemini_Google_AI_Studio.md)
 - [Adaptateur LLM Local Ollama & Llama 3 (v1.10)](axora_1.10-Adaptateur_LLM_Ollama_Local_Llama3.md)
 - [Suivi de progression de l'agent et des parcours (v3.8)](axora_3.8-Suivi_de_Progression_Agent_et_Parcours.md)
+- [Vision produit et parcours client (v4.0)](axora_4.0-Vision_Produit_et_Parcours_Client.md)
 - [Architecture des Connecteurs BDD Pluggables v3.0](axora_3.0-Architecture_Connecteurs_BDD_Pluggables_Extensions.md)
 - [Jalon 1 : Conception & Implémentation Connecteurs Core (Postgres & SQLite) v3.1](axora_3.1-Jalon_1_Conception_et_Implementation_Connecteurs_BDD_Core_Postgres_SQLite.md)
 - [Jalon 2 : Conception & Implémentation Connecteur MySQL & MariaDB v3.2](axora_3.2-Jalon_2_Conception_et_Implementation_Connecteur_MySQL_MariaDB.md)
