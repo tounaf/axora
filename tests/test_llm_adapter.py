@@ -6,6 +6,7 @@ from axora.llm.provider import (
     MockLLMAdapter,
     NvidiaLLMAdapter,
     OllamaLLMAdapter,
+    OpenAICompatLLMAdapter,
     OpenAILLMAdapter,
     get_llm_adapter,
 )
@@ -96,6 +97,28 @@ def test_get_llm_adapter_factory():
 
     groq_adapter = get_llm_adapter("groq")
     assert groq_adapter.provider_name == "groq"
+
+    compat_adapter = get_llm_adapter("openai-compatible")
+    assert compat_adapter.provider_name == "openai-compatible"
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_adapter_falls_back_without_base_url():
+    adapter = OpenAICompatLLMAdapter(api_key="sk-test", model="m", base_url="")
+    assert adapter.provider_name == "openai-compatible"
+    decision = await adapter.decide("Bonjour")
+    assert isinstance(decision, AgentDecision)
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_adapter_uses_custom_endpoint():
+    adapter = OpenAICompatLLMAdapter(
+        api_key="sk-or-test",
+        model="custom-model",
+        base_url="https://openrouter.ai/api/v1/",
+    )
+    assert adapter.provider_name == "openai-compatible"
+    assert adapter.model_name == "custom-model"
 
 
 @pytest.mark.asyncio

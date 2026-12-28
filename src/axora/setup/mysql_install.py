@@ -689,9 +689,12 @@ def configure_mysql_llm(
 
     spec = get_provider_spec(provider)
     chosen_model = model or spec.default_model or None
-    updates = env_updates_for_provider(
-        spec, api_key=api_key, model=chosen_model, base_url=base_url
-    )
+    try:
+        updates = env_updates_for_provider(
+            spec, api_key=api_key, model=chosen_model, base_url=base_url
+        )
+    except ValueError as exc:
+        raise MysqlInstallError(str(exc)) from exc
 
     state["llm_env"] = updates
     state["llm_provider"] = spec.name

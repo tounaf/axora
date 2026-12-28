@@ -463,6 +463,32 @@ class OpenAILLMAdapter:
             raise ValueError(f"Failed to parse LLM structured decision: {exc}") from exc
 
 
+class OpenAICompatLLMAdapter(GroqLLMAdapter):
+    """Generic OpenAI-compatible endpoint adapter (OpenRouter, GitHub Models,
+    Cerebras, self-hosted vLLM, etc.). Reuses the Groq chat/completions flow."""
+
+    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None) -> None:
+        self._api_key = api_key or settings.OPENAI_COMPAT_API_KEY or settings.LLM_API_KEY
+        self._model = model or settings.OPENAI_COMPAT_MODEL or settings.LLM_MODEL
+        self._base_url = (base_url or settings.OPENAI_COMPAT_BASE_URL).rstrip("/")
+
+    @property
+    def provider_name(self) -> str:
+        return "openai-compatible"
+
+    async def decide(
+        self,
+        prompt: str,
+        tools_schema: list[dict[str, Any]] | None = None,
+        system_instruction: str | None = None,
+    ) -> AgentDecision:
+        if not self._base_url:
+            logger.info("[OPENAI-COMPAT LLM] No base URL configured -> Using Dynamic Mock LLM Adapter.")
+            fallback = MockLLMAdapter()
+            return await fallback.decide(prompt, tools_schema, system_instruction)
+        return await super().decide(prompt, tools_schema, system_instruction)
+
+
 class NvidiaLLMAdapter:
     """Production NVIDIA NIM LLM Adapter utilizing NVIDIA's free API endpoints (OpenAI compatible)."""
 
@@ -814,6 +840,8 @@ def get_llm_adapter(provider: str | None = None) -> LLMAdapter:
         return NvidiaLLMAdapter()
     elif prov == "ollama":
         return OllamaLLMAdapter()
+    elif prov in ("openai-compatible", "openai_compat", "custom"):
+        return OpenAICompatLLMAdapter()
     elif prov == "openai":
         return OpenAILLMAdapter()
     return MockLLMAdapter()

@@ -326,6 +326,15 @@ def _configure_mysql_llm(args: argparse.Namespace, result) -> None:
         except EOFError:
             api_key = ""
     model = getattr(args, "llm_model", None) or spec.default_model
+    base_url = getattr(args, "llm_base_url", None)
+
+    if spec.name == "openai-compatible" and (not model or not (base_url or spec.default_base_url)):
+        print(
+            "- Fournisseur LLM : openai-compatible exige --llm-model et "
+            "--llm-base-url (ex. https://openrouter.ai/api/v1). "
+            "Mode démo (mock) conservé."
+        )
+        return
 
     if spec.key_required and not api_key:
         print(
@@ -334,7 +343,6 @@ def _configure_mysql_llm(args: argparse.Namespace, result) -> None:
         )
         return
 
-    base_url = getattr(args, "llm_base_url", None)
     if spec.name != "mock":
         ok, detail = test_provider_connectivity(
             spec, api_key=api_key or None, base_url=base_url
@@ -432,6 +440,16 @@ def _configure_llm(args: argparse.Namespace, result) -> None:
         except EOFError:
             api_key = ""
     model = getattr(args, "llm_model", None) or spec.default_model
+    base_url = getattr(args, "llm_base_url", None)
+
+    if spec.name == "openai-compatible" and (not model or not (base_url or spec.default_base_url)):
+        print(
+            "- Fournisseur LLM : openai-compatible exige --llm-model et "
+            "--llm-base-url (ex. https://openrouter.ai/api/v1). "
+            "Mode démo (mock) conservé."
+        )
+        record_llm_provider(result.state_path, "mock", None)
+        return
 
     if spec.key_required and not api_key:
         print(
@@ -441,7 +459,9 @@ def _configure_llm(args: argparse.Namespace, result) -> None:
         record_llm_provider(result.state_path, "mock", None)
         return
 
-    ok, detail = test_provider_connectivity(spec, api_key=api_key or None)
+    ok, detail = test_provider_connectivity(
+        spec, api_key=api_key or None, base_url=base_url
+    )
     if not ok:
         print(
             f"- Fournisseur LLM : connectivité impossible ({detail}). "
@@ -450,7 +470,12 @@ def _configure_llm(args: argparse.Namespace, result) -> None:
         record_llm_provider(result.state_path, "mock", None)
         return
 
-    updates = env_updates_for_provider(spec, api_key=api_key or None, model=model)
+    try:
+        updates = env_updates_for_provider(
+            spec, api_key=api_key or None, model=model, base_url=base_url
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     try:
         upsert_env_values(result.env_file, updates)
         restart_demo_services(
@@ -610,7 +635,7 @@ def main():
     parser_install.add_argument("--plan", action="store_true", help="Validate prerequisites and show the plan without changes")
     parser_install.add_argument("--yes", action="store_true", help="Confirm Docker startup and SQL import without prompting")
     parser_install.add_argument("--overwrite", action="store_true", help="Allow replacing an existing manifest file")
-    parser_install.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "ollama"], help="Fournisseur LLM à configurer après l'installation")
+    parser_install.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "openai-compatible", "ollama"], help="Fournisseur LLM à configurer après l'installation")
     parser_install.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
     parser_install.add_argument("--llm-base-url", help="URL de base du fournisseur LLM (ex. Ollama joint depuis Docker : http://172.22.0.1:11434/v1)")
 
@@ -646,8 +671,9 @@ def main():
     parser_install_env.add_argument("--state-dir", help="Dossier de configuration et d'état local protégé")
     parser_install_env.add_argument("--yes", action="store_true", help="Confirmer le démarrage sans invite interactive")
     parser_install_env.add_argument("--seed", action="store_true", help="Charger les données de démonstration (base neuve uniquement)")
-    parser_install_env.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "ollama"], help="Fournisseur LLM à configurer après l'installation")
+    parser_install_env.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "openai-compatible", "ollama"], help="Fournisseur LLM à configurer après l'installation")
     parser_install_env.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
+    parser_install_env.add_argument("--llm-base-url", help="URL de base du fournisseur LLM (requis pour openai-compatible et Ollama dans Docker)")
     parser_install_env.add_argument("--instance", default="axora", help="Nom d'instance Compose pour une installation parallèle (défaut : axora)")
 
     # Chat subcommand

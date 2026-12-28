@@ -74,6 +74,17 @@ PROVIDER_SPECS: dict[str, LLMProviderSpec] = {
         key_required=True,
         local=False,
     ),
+    "openai-compatible": LLMProviderSpec(
+        name="openai-compatible",
+        label="Endpoint OpenAI-compatible (OpenRouter, GitHub Models, Cerebras, vLLM…)",
+        env_key="OPENAI_COMPAT_API_KEY",
+        model_env_key="OPENAI_COMPAT_MODEL",
+        default_model="",
+        base_url_env_key="OPENAI_COMPAT_BASE_URL",
+        default_base_url="",
+        key_required=True,
+        local=False,
+    ),
     "ollama": LLMProviderSpec(
         name="ollama",
         label="Ollama (modèle local sur cette machine)",
@@ -135,6 +146,13 @@ def env_updates_for_provider(
 
     key = api_key or os.environ.get("AXORA_LLM_API_KEY", "")
     chosen_model = model or spec.default_model
+    resolved_base_url = base_url or spec.default_base_url
+
+    if spec.name != "mock" and not chosen_model:
+        raise ValueError(
+            f"Un modèle est requis pour le fournisseur '{spec.name}' "
+            "(paramètre --llm-model)."
+        )
 
     if spec.env_key:
         updates[spec.env_key] = key or ("ollama" if spec.name == "ollama" else "")
@@ -145,7 +163,12 @@ def env_updates_for_provider(
     else:
         updates["LLM_MODEL"] = chosen_model
     if spec.base_url_env_key:
-        updates[spec.base_url_env_key] = base_url or spec.default_base_url
+        if not resolved_base_url:
+            raise ValueError(
+                f"Une URL de base est requise pour le fournisseur '{spec.name}' "
+                "(paramètre --llm-base-url)."
+            )
+        updates[spec.base_url_env_key] = resolved_base_url
     return updates
 
 

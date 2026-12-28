@@ -15,7 +15,7 @@ from axora.setup.llm_setup import (
 
 
 def test_provider_specs_cover_expected_providers():
-    assert set(PROVIDER_SPECS) == {"mock", "groq", "nvidia", "gemini", "openai", "ollama"}
+    assert set(PROVIDER_SPECS) == {"mock", "groq", "nvidia", "gemini", "openai", "openai-compatible", "ollama"}
     assert PROVIDER_SPECS["mock"].local
     assert PROVIDER_SPECS["groq"].key_required
     assert not PROVIDER_SPECS["ollama"].key_required
@@ -49,6 +49,27 @@ def test_env_updates_openai_uses_generic_keys():
     assert updates["LLM_PROVIDER"] == "openai"
     assert updates["LLM_API_KEY"] == "sk-test"
     assert updates["LLM_MODEL"] == "gpt-test"
+
+
+def test_env_updates_openai_compatible_writes_custom_endpoint():
+    updates = env_updates_for_provider(
+        PROVIDER_SPECS["openai-compatible"],
+        api_key="sk-or-test",
+        model="llama-3.3-70b-instruct:free",
+        base_url="https://openrouter.ai/api/v1",
+    )
+    assert updates["LLM_PROVIDER"] == "openai-compatible"
+    assert updates["OPENAI_COMPAT_API_KEY"] == "sk-or-test"
+    assert updates["OPENAI_COMPAT_MODEL"] == "llama-3.3-70b-instruct:free"
+    assert updates["OPENAI_COMPAT_BASE_URL"] == "https://openrouter.ai/api/v1"
+
+
+def test_env_updates_openai_compatible_requires_model_and_base_url():
+    spec = PROVIDER_SPECS["openai-compatible"]
+    with pytest.raises(ValueError, match="modèle"):
+        env_updates_for_provider(spec, api_key="k", base_url="https://x.test/v1")
+    with pytest.raises(ValueError, match="URL de base"):
+        env_updates_for_provider(spec, api_key="k", model="m")
 
 
 def test_upsert_env_values_preserves_content_and_permissions(tmp_path):
