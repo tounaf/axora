@@ -174,6 +174,59 @@ async def test_query_engine_date_filter_coercion(in_memory_db, semantic_service)
 
 
 @pytest.mark.asyncio
+async def test_query_engine_during_year_filter(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "during", "value": "1998"}],
+        )
+        assert len(results) == 1
+        assert results[0]["prenom"] == "Marie"
+
+
+@pytest.mark.asyncio
+async def test_query_engine_during_month_filter(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "during", "value": "1995-05"}],
+        )
+        assert len(results) == 1
+        assert results[0]["prenom"] == "Jean"
+
+        empty = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "during", "value": "1998-05"}],
+        )
+        assert empty == []
+
+
+@pytest.mark.asyncio
+async def test_query_engine_during_day_and_invalid(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "during", "value": "1998-08-15"}],
+        )
+        assert len(results) == 1
+        assert results[0]["prenom"] == "Marie"
+
+        invalid = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "during", "value": "pas-une-date"}],
+        )
+        assert invalid == []
+
+
+@pytest.mark.asyncio
 async def test_query_engine_relational_enrichment(in_memory_db, semantic_service):
     engine = QueryEngine(semantic_service)
     async with in_memory_db() as session:

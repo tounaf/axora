@@ -136,18 +136,22 @@ calculer des bornes `greater_than`/`less_than` — il se trompe souvent
 
 ### Tâches
 
-- [ ] T4.1 — `_apply_filter` (`data/query_engine.py`) : nouvel opérateur
-      `during` avec value `"2026"`, `"2026-03"`, `"2026-Q1"` → traduit en
-      range sur la colonne date via `extract`/plage.
-- [ ] T4.2 — Alternative envisagée : opérateur `equals` sur colonne date
-      avec value `"2026"` → interprété comme année. Trancher au moment
-      de l'implémentation selon la simplicité.
-- [ ] T4.3 — Schéma `query_data.py` : documenter `during` + exemples.
-- [ ] T4.4 — Prompt système : "pour les filtres de période, préférer
-      `during` à deux bornes manuelles".
-- [ ] T4.5 — Tests : filtres `during` sur `date_naissance`/`order_date`
-      (sqlite + idéalement PG réel).
-- [ ] T4.6 — Test réel : "ventes par mois en 2026" sur :8011.
+- [x] T4.1 — `_apply_filter` (`data/query_engine.py`) : opérateur `during`
+      → `_during_bounds()` traduit 'YYYY' / 'YYYY-MM' / 'YYYY-Qn' /
+      'YYYY-MM-DD' en bornes `>= start AND < end` ; valeur invalide →
+      `sa.false()` (0 ligne, jamais de filtre ignoré silencieusement).
+- [x] T4.2 — Approche retenue : bornes Python (pas d'`extract` SQL) —
+      portable SQLite/MySQL/PG ; types date vs datetime respectés ;
+      valeurs déjà coercées en date/datetime acceptées (jour unique).
+- [x] T4.3 — Schéma `query_data.py` : `during` dans l'enum + formats
+      documentés dans `value`.
+- [x] T4.4 — Prompt système : "préférer `during` aux bornes
+      greater_than/less_than calculées à la main".
+- [x] T4.5 — Tests : année/mois/jour/invalide sur `date_naissance`
+      (sqlite) + vérif directe PG : 2026→200+, 2026-06→168,
+      2026-Q1→200+, 2026-06-15→5.
+- [x] T4.6 — Test réel : "combien de commandes en juin 2026 ?" →
+      **168** (exact, correspond au SQL direct). 216 tests passent.
 
 ---
 

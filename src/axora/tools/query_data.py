@@ -54,8 +54,8 @@ class QueryDataTool:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string", "description": "Field or relational path (e.g. 'nom', 'paroisse.nom', 'zone.nom')."},
-                            "operator": {"type": "string", "enum": ["equals", "contains", "in", "greater_than", "less_than"]},
-                            "value": {"description": "Value to match against (list for 'in')."},
+                            "operator": {"type": "string", "enum": ["equals", "contains", "in", "during", "greater_than", "less_than"]},
+                            "value": {"description": "Value to match against (list for 'in'; 'YYYY', 'YYYY-MM', 'YYYY-Qn' or 'YYYY-MM-DD' for 'during')."},
                         },
                         "required": ["path", "operator", "value"],
                     },

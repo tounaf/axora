@@ -572,8 +572,75 @@ class QueryEngine:
             values = value if isinstance(value, list) else [value]
             coerced = [self._coerce_filter_value(column, v) for v in values]
             return stmt.where(column.in_(coerced))
+        elif operator == "during":
+            import sqlalchemy as sa
+            bounds = self._during_bounds(column, value)
+            if bounds is None:
+                logger.warning(f"[QUERY ENGINE] Invalid 'during' value: {value!r}")
+                return stmt.where(sa.false())
+            start, end = bounds
+            return stmt.where(column >= start, column < end)
         elif operator == "greater_than":
             return stmt.where(column > value)
         elif operator == "less_than":
             return stmt.where(column < value)
         return stmt
+
+    @staticmethod
+    def _during_bounds(column, value: Any):
+        """Translate a 'during' period value into [start, end) bounds.
+
+        Accepted formats: 'YYYY' (year), 'YYYY-MM' (month), 'YYYY-Qn'
+        (quarter), 'YYYY-MM-DD' (single day). Bounds match the column type
+        (date vs datetime) so strict engines like PostgreSQL accept them.
+        """
+        import re
+        import sqlalchemy as sa
+        from datetime import date, datetime, timedelta
+
+        # _coerce_filter_value may already have converted the value to a
+        # date/datetime for typed columns — treat it as a single-day range.
+        if isinstance(value, (date, datetime)):
+            return value, value + timedelta(days=1)
+        if not isinstance(value, str):
+            return None
+        v = value.strip()
+        col_type = getattr(column, "type", None)
+        is_datetime = isinstance(col_type, (sa.DateTime,))
+
+        def make(y: int, m: int, d: int = 1):
+            return datetime(y, m, d) if is_datetime else date(y, m, d)
+
+        def next_month(y: int, m: int):
+            return (y + 1, 1) if m == 12 else (y, m + 1)
+
+        match = re.fullmatch(r"(\d{4})-Q([1-4])", v, re.IGNORECASE)
+        if match:
+            y, q = int(match.group(1)), int(match.group(2))
+            start_month = (q - 1) * 3 + 1
+            end_y, end_m = next_month(y, start_month + 2)
+            return make(y, start_month), make(end_y, end_m)
+
+        match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", v)
+        if match:
+            y, m, d = int(match.group(1)), int(match.group(2)), int(match.group(3))
+            try:
+                start = make(y, m, d)
+            except ValueError:
+                return None
+            return start, start + timedelta(days=1)
+
+        match = re.fullmatch(r"(\d{4})-(\d{1,2})", v)
+        if match:
+            y, m = int(match.group(1)), int(match.group(2))
+            if not 1 <= m <= 12:
+                return None
+            ey, em = next_month(y, m)
+            return make(y, m), make(ey, em)
+
+        match = re.fullmatch(r"\d{4}", v)
+        if match:
+            y = int(v)
+            return make(y, 1), make(y + 1, 1)
+
+        return None
