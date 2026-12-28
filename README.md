@@ -124,11 +124,10 @@ axora/
 ├── Dockerfile                  # Image Docker pour l'application Python
 ├── .env.example                # Modèle des variables d'environnement
 ├── requirements.txt            # Dépendances Python du projet
-├── CONTRIBUTING.md             # Guide des règles & bonnes pratiques de développement
+├── docs/                       # Documentation projet (specs, jalons, guides)
+│   ├── CONTRIBUTING.md          # Guide des règles & bonnes pratiques de développement
+│   └── axora_*.md               # Spécifications versionnées (architecture, FEAT, jalons)
 ├── README.md                   # Guide principal d'installation & onboarding
-├── axora_0.2-Architecture...   # Spécification technique de l'architecture MVP
-├── axora_0.2-Modele_de_...     # Spécification du modèle de données et sémantique
-├── axora_0.3-Guide_de_...      # Guide d'implémentation de l'agent métier
 ├── src/
 │   └── axora/                  # Code source principal
 │       ├── main.py             # Point d'entrée de l'application FastAPI
@@ -146,22 +145,22 @@ axora/
 
 ## 📖 Documents de Référence
 
-- [Règles de Contribution & Bonnes Pratiques](CONTRIBUTING.md)
-- [Architecture Technique du MVP](axora_0.2-Architecture_technique_du_MVP.md)
-- [Modèle de Données et Modèle Sémantique (v0.2)](axora_0.2-Modele_de_donnees_initial_et_modele_semantique.md)
-- [Guide de Développement de l'Agent Métier (v0.3)](axora_0.3-Guide_de_developpement_de_l_agent.md)
-- [Adaptateur LLM NVIDIA NIM & Tokens Gratuits (v1.7)](axora_1.7-Adaptateur_LLM_NVIDIA_et_Configuration_Tokens_Gratuits.md)
-- [Adaptateur LLM Groq & Tokens Gratuits (v1.8)](axora_1.8-Adaptateur_LLM_Groq_et_Configuration_Tokens_Gratuits.md)
-- [Adaptateur LLM Google Gemini / AI Studio (v1.9)](axora_1.9-Adaptateur_LLM_Gemini_Google_AI_Studio.md)
-- [Adaptateur LLM Local Ollama & Llama 3 (v1.10)](axora_1.10-Adaptateur_LLM_Ollama_Local_Llama3.md)
-- [Adaptateur LLM OpenAI-Compatible : OpenRouter, GitHub Models, Cerebras (v1.11)](axora_1.11-Adaptateur_LLM_OpenAI_Compatible.md)
-- [Suivi de progression de l'agent et des parcours (v3.8)](axora_3.8-Suivi_de_Progression_Agent_et_Parcours.md)
-- [Vision produit et parcours client (v4.0)](axora_4.0-Vision_Produit_et_Parcours_Client.md)
-- [Architecture des Connecteurs BDD Pluggables v3.0](axora_3.0-Architecture_Connecteurs_BDD_Pluggables_Extensions.md)
-- [Jalon 1 : Conception & Implémentation Connecteurs Core (Postgres & SQLite) v3.1](axora_3.1-Jalon_1_Conception_et_Implementation_Connecteurs_BDD_Core_Postgres_SQLite.md)
-- [Jalon 2 : Conception & Implémentation Connecteur MySQL & MariaDB v3.2](axora_3.2-Jalon_2_Conception_et_Implementation_Connecteur_MySQL_MariaDB.md)
-- [Jalon 6 : Auto-Introspection & Reverse-Engineering v3.6](axora_3.6-Jalon_6_Auto-Introspection_Reverse-Engineering.md)
-- [Jalon 7 : Installation Autonome et Préparation de l'Environnement v3.7](axora_3.7-Jalon_7_Installation_Autonome_Axora.md)
+- [Règles de Contribution & Bonnes Pratiques](docs/CONTRIBUTING.md)
+- [Architecture Technique du MVP](docs/axora_0.2-Architecture_technique_du_MVP.md)
+- [Modèle de Données et Modèle Sémantique (v0.2)](docs/axora_0.2-Modele_de_donnees_initial_et_modele_semantique.md)
+- [Guide de Développement de l'Agent Métier (v0.3)](docs/axora_0.3-Guide_de_developpement_de_l_agent.md)
+- [Adaptateur LLM NVIDIA NIM & Tokens Gratuits (v1.7)](docs/axora_1.7-Adaptateur_LLM_NVIDIA_et_Configuration_Tokens_Gratuits.md)
+- [Adaptateur LLM Groq & Tokens Gratuits (v1.8)](docs/axora_1.8-Adaptateur_LLM_Groq_et_Configuration_Tokens_Gratuits.md)
+- [Adaptateur LLM Google Gemini / AI Studio (v1.9)](docs/axora_1.9-Adaptateur_LLM_Gemini_Google_AI_Studio.md)
+- [Adaptateur LLM Local Ollama & Llama 3 (v1.10)](docs/axora_1.10-Adaptateur_LLM_Ollama_Local_Llama3.md)
+- [Adaptateur LLM OpenAI-Compatible : OpenRouter, GitHub Models, Cerebras (v1.11)](docs/axora_1.11-Adaptateur_LLM_OpenAI_Compatible.md)
+- [Suivi de progression de l'agent et des parcours (v3.8)](docs/axora_3.8-Suivi_de_Progression_Agent_et_Parcours.md)
+- [Vision produit et parcours client (v4.0)](docs/axora_4.0-Vision_Produit_et_Parcours_Client.md)
+- [Architecture des Connecteurs BDD Pluggables v3.0](docs/axora_3.0-Architecture_Connecteurs_BDD_Pluggables_Extensions.md)
+- [Jalon 1 : Conception & Implémentation Connecteurs Core (Postgres & SQLite) v3.1](docs/axora_3.1-Jalon_1_Conception_et_Implementation_Connecteurs_BDD_Core_Postgres_SQLite.md)
+- [Jalon 2 : Conception & Implémentation Connecteur MySQL & MariaDB v3.2](docs/axora_3.2-Jalon_2_Conception_et_Implementation_Connecteur_MySQL_MariaDB.md)
+- [Jalon 6 : Auto-Introspection & Reverse-Engineering v3.6](docs/axora_3.6-Jalon_6_Auto-Introspection_Reverse-Engineering.md)
+- [Jalon 7 : Installation Autonome et Préparation de l'Environnement v3.7](docs/axora_3.7-Jalon_7_Installation_Autonome_Axora.md)
 
 ---
 
@@ -202,4 +201,4 @@ npm run build && npm run start
 - **Dashboard Web (FastAPI App)** : [http://localhost:8000/ui](http://localhost:8000/ui)
 - **Dashboard Web (Next.js App)** : [http://localhost:3000](http://localhost:3000)
 - **Documentation API Swagger** : [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Spécification Technique FEAT-08** : [Conception Web Dashboard](axora_2.1-FEAT-08_Conception_Interface_Web_Dashboard.md)
+- **Spécification Technique FEAT-08** : [Conception Web Dashboard](docs/axora_2.1-FEAT-08_Conception_Interface_Web_Dashboard.md)
