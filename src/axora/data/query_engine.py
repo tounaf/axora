@@ -208,7 +208,10 @@ class QueryEngine:
 
                 if fk_col and raw_row_mapping[fk_col] is not None:
                     fk_val = str(raw_row_mapping[fk_col])
-                    stmt = select(target_table).where(target_table.c[target_entity_def.storage.id] == fk_val)
+                    target_id_col = target_table.c[target_entity_def.storage.id]
+                    stmt = select(target_table).where(
+                        target_id_col == self._coerce_filter_value(target_id_col, fk_val)
+                    )
                     res = await session.execute(stmt)
                     rel_row = res.fetchone()
                     if rel_row:
@@ -238,7 +241,10 @@ class QueryEngine:
                     stmt = (
                         select(target_table)
                         .join(through_table, target_table.c[target_entity_def.storage.id] == through_table.c[target_fk])
-                        .where(through_table.c[primary_fk] == str_record_id)
+                        .where(
+                            through_table.c[primary_fk]
+                            == self._coerce_filter_value(through_table.c[primary_fk], str_record_id)
+                        )
                     )
                     res = await session.execute(stmt)
                     rel_rows = res.fetchall()
@@ -260,7 +266,10 @@ class QueryEngine:
                 )
 
                 if primary_fk:
-                    stmt = select(target_table).where(target_table.c[primary_fk] == str_record_id)
+                    stmt = select(target_table).where(
+                        target_table.c[primary_fk]
+                        == self._coerce_filter_value(target_table.c[primary_fk], str_record_id)
+                    )
                     res = await session.execute(stmt)
                     rel_rows = res.fetchall()
                     names = []
@@ -351,11 +360,51 @@ class QueryEngine:
                 return primary_table.c[source_id], target_table.c[back_col]
         return None
 
+    @staticmethod
+    def _coerce_filter_value(column, value: Any) -> Any:
+        """Coerce string filter values to the column's SQL type.
+
+        LLMs emit filter values as JSON strings; strict engines like
+        PostgreSQL reject `bigint = '1'` or `timestamp = '2026-01-01'`.
+        """
+        if value is None or not isinstance(value, str):
+            return value
+        try:
+            import sqlalchemy as sa
+            from decimal import Decimal, InvalidOperation
+            from datetime import date, datetime
+
+            col_type = getattr(column, "type", None)
+            if isinstance(col_type, (sa.Integer, sa.BigInteger, sa.SmallInteger)):
+                return int(value)
+            if isinstance(col_type, sa.Numeric):
+                return Decimal(value)
+            if isinstance(col_type, sa.Boolean):
+                return value.strip().lower() in ("true", "1", "yes", "oui")
+            if isinstance(col_type, (sa.DateTime,)):
+                for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+                    try:
+                        return datetime.strptime(value.strip(), fmt)
+                    except ValueError:
+                        continue
+            elif isinstance(col_type, sa.Date):
+                for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+                    try:
+                        return date.strptime(value.strip(), fmt)
+                    except ValueError:
+                        continue
+        except (ValueError, InvalidOperation, TypeError):
+            pass
+        return value
+
     def _apply_filter(self, stmt, column, operator: str, value: Any):
+        value = self._coerce_filter_value(column, value)
         if operator == "equals":
             return stmt.where(column == value)
         elif operator == "contains":
-            return stmt.where(column.ilike(f"%{value}%"))
+            import sqlalchemy as sa
+            target = column if isinstance(getattr(column, "type", None), sa.String) else sa.cast(column, sa.String)
+            return stmt.where(target.ilike(f"%{value}%"))
         elif operator == "greater_than":
             return stmt.where(column > value)
         elif operator == "less_than":
