@@ -61,6 +61,9 @@ async def run_agent_loop(
         "- Never guess literal attribute values: if a filter on a name returns 0 records, inspect the "
         "actual values present in the data (query without that filter or on related entities) instead "
         "of retrying spelling variants.\n"
+        "- If `discover_model` shows no relationship path between the entities needed for the question "
+        "(e.g. no link between events and participants), do not keep querying: answer honestly that "
+        "this information is not tracked, or use `ask_user` to propose what IS available.\n"
         "- Prefer `select` with only needed attributes and always pass a small `limit` "
         "to keep observations compact."
     )
@@ -149,9 +152,25 @@ async def run_agent_loop(
             )
             context.append_observation(decision.tool_call, result)
 
+    attempted = []
+    last_error = None
+    for obs in context.observations:
+        args = obs.tool_call.arguments or {}
+        label = args.get("entity") or args.get("concept") or args.get("name") or ""
+        attempted.append(f"{obs.tool_call.name}({label})" if label else obs.tool_call.name)
+        if obs.result.status == "error":
+            last_error = obs.result.message or last_error
+    seen = list(dict.fromkeys(attempted))
+    details = ", ".join(seen[-6:]) if seen else "aucun outil"
     limit_message = (
-        f"La demande n'a pas pu être finalisée dans la limite autorisée de {limit} itérations. "
-        "Veuillez reformuler ou préciser votre besoin."
+        f"Je n'ai pas pu aboutir après {limit} étapes d'analyse. "
+        f"Actions tentées : {details}."
+    )
+    if last_error:
+        limit_message += f" Dernière difficulté : {last_error}."
+    limit_message += (
+        " Pour m'aider à répondre, précisez par exemple le nom exact de l'élément "
+        "recherché, sa date, ou reformulez en citant l'entité concernée."
     )
     publish_progress(
         progress_callback,

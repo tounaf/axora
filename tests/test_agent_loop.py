@@ -93,8 +93,8 @@ async def test_agent_loop_max_iterations_exceeded(tool_registry):
         max_iterations=3,
         progress_callback=events.append,
     )
-    assert "n'a pas pu être finalisée" in response
-    assert "3 itérations" in response
+    assert "n'ai pas pu aboutir" in response
+    assert "3 étapes" in response
     assert events[-1].type == "error"
 
 

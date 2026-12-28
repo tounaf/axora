@@ -302,9 +302,8 @@ class QueryEngine:
             if name.lower().rstrip("s") == wanted:
                 return rdef
         for rdef in entity_def.relationships.values():
-            target = self._semantic_service.get_entity_details(rdef.target)
-            target_name = (target.name if target else rdef.target).lower()
-            if target_name.rstrip("s") == wanted:
+            target_name = rdef.target.lower()
+            if target_name.rstrip("s") == wanted or target_name == rel_name.lower():
                 return rdef
         return None
 
