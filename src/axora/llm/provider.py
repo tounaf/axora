@@ -290,9 +290,24 @@ def parse_agent_decision_from_json(raw_text: str, prompt: str | None = None) -> 
         )
 
     # 2. Standard AgentDecision
-    if "type" in data and data["type"] in ("call_tool", "ask_user", "final_answer"):
+    if "type" in data and data["type"] in ("call_tool", "ask_user", "final_answer", "plan"):
         dtype = data["type"]
         content_val = data.get("content")
+
+        if dtype == "plan":
+            raw_steps = data.get("steps")
+            steps = [str(s) for s in raw_steps] if isinstance(raw_steps, list) else []
+            if not steps and content_val:
+                steps = [
+                    line.strip("-•0123456789. ")
+                    for line in str(content_val).splitlines()
+                    if line.strip()
+                ]
+            return AgentDecision(
+                type="plan",
+                steps=steps[:8],
+                content=str(content_val) if content_val else None,
+            )
 
         if dtype == "call_tool":
             if tool_name and tool_name not in ("json", "tool.exec", "tool_call", "answer", "agent_decision"):
@@ -308,7 +323,7 @@ def parse_agent_decision_from_json(raw_text: str, prompt: str | None = None) -> 
 
     # 3. Model placed tool name in "type" (e.g. {"type": "query_data", "arguments": {...}})
     dtype = data.get("type")
-    if dtype and str(dtype) not in ("call_tool", "ask_user", "final_answer", "response", "message"):
+    if dtype and str(dtype) not in ("call_tool", "ask_user", "final_answer", "plan", "response", "message"):
         if isinstance(args, dict) and args:
             return AgentDecision(
                 type="call_tool",
@@ -390,9 +405,10 @@ class GroqLLMAdapter:
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
             "Output pure JSON with the keys:\n"
             "{\n"
-            '  "type": "call_tool" | "ask_user" | "final_answer",\n'
+            '  "type": "call_tool" | "ask_user" | "final_answer" | "plan",\n'
             '  "tool_call": {"name": string, "arguments": dict} | null,\n'
-            '  "content": string | null\n'
+            '  "content": string | null,\n'
+            '  "steps": list[string] | null\n'
             "}"
         )
         base_sys = system_instruction or "You are Axora Intent Agent. Fulfill user intents by calling appropriate tools or providing final answers."
@@ -572,9 +588,10 @@ class NvidiaLLMAdapter:
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
             "Output pure JSON with the keys:\n"
             "{\n"
-            '  "type": "call_tool" | "ask_user" | "final_answer",\n'
+            '  "type": "call_tool" | "ask_user" | "final_answer" | "plan",\n'
             '  "tool_call": {"name": string, "arguments": dict} | null,\n'
-            '  "content": string | null\n'
+            '  "content": string | null,\n'
+            '  "steps": list[string] | null\n'
             "}"
         )
         base_sys = system_instruction or "You are Axora Intent Agent powered by NVIDIA NIM. Fulfill user intents by calling appropriate tools or providing final answers."
@@ -683,9 +700,10 @@ class GeminiLLMAdapter:
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
             "Output pure JSON with the keys:\n"
             "{\n"
-            '  "type": "call_tool" | "ask_user" | "final_answer",\n'
+            '  "type": "call_tool" | "ask_user" | "final_answer" | "plan",\n'
             '  "tool_call": {"name": string, "arguments": dict} | null,\n'
-            '  "content": string | null\n'
+            '  "content": string | null,\n'
+            '  "steps": list[string] | null\n'
             "}"
         )
         base_sys = system_instruction or "You are Axora Intent Agent powered by Google Gemini. Fulfill user intents by calling appropriate tools or providing final answers."
@@ -814,9 +832,10 @@ class OllamaLLMAdapter:
             "3. Only use \"type\": \"final_answer\" when: (a) you have already received the observation data from a tool call below, or (b) the user message is a simple conversational greeting.\n"
             "4. Output ONLY pure JSON matching the AgentDecision schema:\n"
             "{\n"
-            '  "type": "call_tool" | "ask_user" | "final_answer",\n'
+            '  "type": "call_tool" | "ask_user" | "final_answer" | "plan",\n'
             '  "tool_call": {"name": string, "arguments": dict} | null,\n'
-            '  "content": string | null\n'
+            '  "content": string | null,\n'
+            '  "steps": list[string] | null\n'
             "}\n"
             "5. When calling a tool, you MUST set \"type\": \"call_tool\" (never put the tool name in \"type\"), and provide \"tool_call\": {\"name\": \"<tool_name>\", \"arguments\": {...}}."
         )

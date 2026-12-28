@@ -67,23 +67,32 @@ recadrer les itérations.
 
 ### Tâches
 
-- [ ] T2.1 — Étendre le schéma `AgentDecision` (`agent/decisions.py` ou
-      équivalent) avec un type `plan` optionnel ou un champ `plan` dans
-      `call_tool`/`final_answer`. Décision de design : plan autonome vs
-      champ compagnon.
-- [ ] T2.2 — Boucle (`agent/loop.py`) : si décision = plan, publier
-      `ProgressEvent` phase `plan` avec les étapes, les ajouter au contexte
-      et continuer.
-- [ ] T2.3 — `ProgressEvent` (`progress.py`) : vérifier que `phase` accepte
-      `plan` ; ajuster le mapping frontend `index.html` (icône/liste).
-- [ ] T2.4 — Anti-boucle : marquer dans le contexte les `discover_model`
-      déjà faits (entités couvertes) et les injecter dans le prompt pour
-      éviter les re-explorations.
-- [ ] T2.5 — Prompt système : consigne "pour les questions multi-étapes,
-      émettre un plan d'abord".
-- [ ] T2.6 — Tests `test_agent_loop.py` : décision plan → événement SSE,
-      pas de régression sur final_answer/ask_user.
-- [ ] T2.7 — Test réel sur :8001 (église) et :8011 (POS).
+- [x] T2.1 — `AgentDecision.type` accepte `"plan"` + champ `steps: list[str]`
+      (`agent/decisions.py`). `parse_agent_decision_from_json` gère plan
+      (steps liste ou content multi-lignes) ; les 4 schémas JSON des
+      adapters (Groq/OpenAI-compat/Nvidia/Gemini/Ollama) incluent plan+steps.
+- [x] T2.2 — `agent/loop.py` : décision plan → `context.plan_steps` +
+      `ProgressEvent(phase="plan", steps=[...])` puis `continue`.
+      `AgentContext.plan_steps` injecté dans `build_prompt` (section
+      "=== Current Plan ===").
+- [x] T2.3 — `ProgressEvent.steps: list[str]` ajouté ; `index.html`
+      affiche un encart "Plan d'action" numéroté dans le fil de
+      raisonnement ; ChatCanvas affiche le message (pas de liste — à
+      enrichir si besoin).
+- [x] T2.4 — Anti-boucle : `AgentContext._explored_concepts()` scanne les
+      observations `discover_model` → section "=== Already Explored ==="
+      dans le prompt.
+- [x] T2.5 — Prompt système : consigne plan pour questions multi-étapes
+      ("may first return type plan, 2-5 steps, do not plan for simple
+      lookups").
+- [x] T2.6 — Tests `test_agent_loop.py` (+4) : plan → event SSE +
+      plan_steps, plan depuis content, prompt contient plan+explored,
+      parsing JSON plan. 213 tests passent.
+- [!] T2.7 — Test réel : pipeline SSE validé (champ `steps` sérialisé,
+      mode dégradé confirmé en live). MAIS gemini-3.5-flash-lite n'émet
+      pas de plan spontanément (consigne "may") — l'usage réel dépend
+      du modèle ; à revérifier avec un modèle plus costaud (AX-07) ou
+      en rendant la consigne plus directive.
 
 ---
 

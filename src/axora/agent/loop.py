@@ -44,11 +44,16 @@ async def run_agent_loop(
         "You are Axora Intent Agent. Your goal is to fulfill user intents by discovering domain "
         "semantics (`discover_model`) and querying data (`query_data`). Return structured decisions in valid JSON format matching the AgentDecision schema:\n"
         "{\n"
-        "  \"type\": \"call_tool\" | \"ask_user\" | \"final_answer\",\n"
+        "  \"type\": \"call_tool\" | \"ask_user\" | \"final_answer\" | \"plan\",\n"
         "  \"tool_call\": {\"name\": string, \"arguments\": dict} | null,\n"
-        "  \"content\": string | null\n"
+        "  \"content\": string | null,\n"
+        "  \"steps\": list[string] | null\n"
         "}\n"
         "Guidelines:\n"
+        "- For multi-step questions (several entities, filters, aggregations or a "
+        "reasoning chain), you may first return \"type\": \"plan\" with 2-5 concise "
+        "steps in \"steps\", then execute them one tool call at a time. Do not plan "
+        "for simple lookups.\n"
         "- Call `discover_model` once or twice at most to learn entities, relationships and attributes; "
         "then query data directly. Do not re-explore concepts already discovered.\n"
         "- For questions about a person's role, responsibility, profile or mandate in a context "
@@ -103,6 +108,22 @@ async def run_agent_loop(
         )
         if getattr(llm_adapter, "degraded_calls", 0) > degraded_baseline:
             context.degraded = True
+
+        if decision.type == "plan":
+            steps = decision.steps or [
+                line.strip("-•0123456789. ") for line in (decision.content or "").splitlines() if line.strip()
+            ]
+            context.plan_steps = steps[:8]
+            publish_progress(
+                progress_callback,
+                phase="plan",
+                status="completed",
+                message=f"Plan d'action ({len(context.plan_steps)} étape{'s' if len(context.plan_steps) > 1 else ''})",
+                steps=context.plan_steps,
+                iteration=iteration,
+                max_iterations=limit,
+            )
+            continue
 
         if decision.type == "final_answer":
             publish_progress(

@@ -133,6 +133,83 @@ async def test_agent_runtime_appends_degraded_notice(tool_registry):
 
 
 @pytest.mark.asyncio
+async def test_agent_loop_plan_decision_publishes_steps(tool_registry):
+    mock_llm = MockLLMAdapter([
+        AgentDecision(
+            type="plan",
+            steps=["Explorer le modèle métier", "Interroger les données", "Synthétiser la réponse"],
+        ),
+        AgentDecision(type="final_answer", content="Terminé."),
+    ])
+    events = []
+    context = AgentContext(user_message="Question complexe")
+
+    response = await run_agent_loop(
+        "Question complexe", mock_llm, tool_registry,
+        context=context, progress_callback=events.append,
+    )
+
+    assert response == "Terminé."
+    plan_events = [e for e in events if e.phase == "plan"]
+    assert len(plan_events) == 1
+    assert plan_events[0].steps == [
+        "Explorer le modèle métier", "Interroger les données", "Synthétiser la réponse",
+    ]
+    assert context.plan_steps == plan_events[0].steps
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_plan_from_content_lines(tool_registry):
+    mock_llm = MockLLMAdapter([
+        AgentDecision(type="plan", content="1. Étape un\n2. Étape deux"),
+        AgentDecision(type="final_answer", content="OK."),
+    ])
+    context = AgentContext(user_message="Test")
+    events = []
+
+    await run_agent_loop(
+        "Test", mock_llm, tool_registry, context=context, progress_callback=events.append,
+    )
+
+    assert context.plan_steps == ["Étape un", "Étape deux"]
+
+
+def test_context_prompt_includes_plan_and_explored():
+    from axora.agent.decisions import ToolCall
+    from axora.tools.interface import ToolResult
+
+    context = AgentContext(user_message="Suite ?")
+    context.plan_steps = ["Vérifier les membres", "Compter les cotisations"]
+    context.append_observation(
+        ToolCall(name="discover_model", arguments={"concept": "Membre"}),
+        ToolResult(status="success", data={"entities": [{"name": "Membre"}, {"name": "Cotisation"}]}),
+    )
+
+    prompt = context.build_prompt()
+    assert "=== Current Plan ===" in prompt
+    assert "Vérifier les membres" in prompt
+    assert "=== Already Explored" in prompt
+    assert "Membre" in prompt
+    assert "Cotisation" in prompt
+
+
+def test_parse_plan_decision_from_json():
+    from axora.llm.provider import parse_agent_decision_from_json
+
+    decision = parse_agent_decision_from_json(
+        '{"type": "plan", "steps": ["a", "b"], "content": null}'
+    )
+    assert decision.type == "plan"
+    assert decision.steps == ["a", "b"]
+
+    decision2 = parse_agent_decision_from_json(
+        '{"type": "plan", "content": "1. premier\\n2. second"}'
+    )
+    assert decision2.type == "plan"
+    assert decision2.steps == ["premier", "second"]
+
+
+@pytest.mark.asyncio
 async def test_agent_runtime_process_intent(tool_registry):
     mock_llm = MockLLMAdapter([AgentDecision(type="final_answer", content="Exécution réussie via Runtime.")])
     runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=mock_llm)

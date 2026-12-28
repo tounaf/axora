@@ -12,6 +12,7 @@ class ProgressEvent(BaseModel):
     tool: str | None = None
     iteration: int | None = None
     max_iterations: int | None = None
+    steps: list[str] | None = None
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -28,6 +29,7 @@ def publish_progress(
     tool: str | None = None,
     iteration: int | None = None,
     max_iterations: int | None = None,
+    steps: list[str] | None = None,
 ) -> None:
     if callback is None:
         return
@@ -40,5 +42,6 @@ def publish_progress(
             tool=tool,
             iteration=iteration,
             max_iterations=max_iterations,
+            steps=steps,
         )
     )

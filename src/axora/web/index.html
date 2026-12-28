@@ -396,7 +396,10 @@
           // 'progress', 'completed' (ProgressEvent) and 'error' events carry ProgressEvent payloads
           const message = payload && payload.message;
           if (!message) return;
-          if (eventType === 'error' || (payload.status === 'failed')) {
+          if (payload.phase === 'plan' && Array.isArray(payload.steps) && payload.steps.length) {
+            appendReasoningPlan(loadingId, payload.steps, message);
+            setLoadingStatus(loadingId, message);
+          } else if (eventType === 'error' || (payload.status === 'failed')) {
             appendReasoningStep(loadingId, message, 'failed');
           } else if (payload.status === 'completed') {
             completeLastReasoningStep(loadingId, 'done');
@@ -499,6 +502,20 @@
       steps.appendChild(div);
       scrollToBottom();
       setLoadingStatus(loadingId, message);
+    }
+
+    function appendReasoningPlan(loadingId, steps, title) {
+      const container = document.getElementById(loadingId + '-steps');
+      if (!container) return;
+      const div = document.createElement('div');
+      div.className = 'reasoning-plan rounded-lg border border-blue-100 bg-blue-50/50 px-2.5 py-2';
+      div.innerHTML = `
+        <div class="text-[10px] font-semibold uppercase tracking-wide text-blue-600 mb-1">${escapeHtml(title || 'Plan')}</div>
+        <ol class="list-decimal list-inside space-y-0.5">
+          ${steps.map(s => `<li class="text-[11px] text-slate-600 leading-snug">${escapeHtml(s)}</li>`).join('')}
+        </ol>`;
+      container.appendChild(div);
+      scrollToBottom();
     }
 
     function completeLastReasoningStep(loadingId, status) {

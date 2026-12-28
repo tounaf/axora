@@ -10,9 +10,10 @@ class ToolCall(BaseModel):
 class AgentDecision(BaseModel):
     """Structured decision contract returned by the LLM adapter."""
 
-    type: Literal["call_tool", "ask_user", "final_answer"]
+    type: Literal["call_tool", "ask_user", "final_answer", "plan"]
     tool_call: ToolCall | None = None
     content: str | None = None
+    steps: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_decision_structure(self) -> "AgentDecision":
@@ -20,4 +21,6 @@ class AgentDecision(BaseModel):
             raise ValueError("Type 'call_tool' requires a 'tool_call' payload.")
         if self.type in ("ask_user", "final_answer") and not self.content:
             raise ValueError(f"Type '{self.type}' requires 'content' text.")
+        if self.type == "plan" and not self.steps and not self.content:
+            raise ValueError("Type 'plan' requires 'steps' or 'content'.")
         return self

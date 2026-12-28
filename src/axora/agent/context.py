@@ -17,6 +17,7 @@ class AgentContext(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list)
     observations: list[Observation] = Field(default_factory=list)
     degraded: bool = False
+    plan_steps: list[str] = Field(default_factory=list)
 
     def append_observation(self, tool_call: ToolCall, result: ToolResult) -> None:
         self.observations.append(Observation(tool_call=tool_call, result=result))
@@ -35,6 +36,18 @@ class AgentContext(BaseModel):
         prompt_parts.append("=== Current User Request ===")
         prompt_parts.append(self.user_message)
 
+        if self.plan_steps:
+            prompt_parts.append("\n=== Current Plan ===")
+            for idx, step in enumerate(self.plan_steps, 1):
+                prompt_parts.append(f"{idx}. {step}")
+
+        explored = self._explored_concepts()
+        if explored:
+            prompt_parts.append(
+                "\n=== Already Explored (do not call discover_model again for these) ==="
+            )
+            prompt_parts.append(", ".join(explored))
+
         if self.observations:
             prompt_parts.append("\n=== Tool Execution Observations ===")
             for idx, obs in enumerate(self.observations, 1):
@@ -47,6 +60,26 @@ class AgentContext(BaseModel):
                 )
 
         return "\n".join(prompt_parts)
+
+    def _explored_concepts(self) -> list[str]:
+        """Concepts/entities already passed to discover_model in this run."""
+        concepts: list[str] = []
+        for obs in self.observations:
+            if obs.tool_call.name != "discover_model":
+                continue
+            args = obs.tool_call.arguments or {}
+            label = args.get("concept") or args.get("entity") or args.get("name")
+            if label and label not in concepts:
+                concepts.append(str(label))
+            if obs.result.status == "success" and isinstance(obs.result.data, dict):
+                for key in ("entities", "concepts", "available_concepts"):
+                    items = obs.result.data.get(key)
+                    if isinstance(items, list):
+                        for item in items:
+                            name = item.get("name") if isinstance(item, dict) else item
+                            if name and str(name) not in concepts:
+                                concepts.append(str(name))
+        return concepts[:20]
 
     @staticmethod
     def _serialize_observation_data(data: Any) -> str:
