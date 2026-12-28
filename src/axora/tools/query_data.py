@@ -3,6 +3,7 @@ from typing import Any
 from axora.data.query_engine import QueryEngine
 from axora.semantic.service import SemanticModelService
 from axora.tools.interface import ToolResult
+from axora.tools.observation_store import ObservationStore, default_observation_store
 
 logger = logging.getLogger("axora.tools.query_data")
 
@@ -10,9 +11,15 @@ logger = logging.getLogger("axora.tools.query_data")
 class QueryDataTool:
     """Generic tool to safely query business data using abstract semantic filters."""
 
-    def __init__(self, semantic_service: SemanticModelService, session_factory) -> None:
+    def __init__(
+        self,
+        semantic_service: SemanticModelService,
+        session_factory,
+        observation_store: ObservationStore | None = None,
+    ) -> None:
         self._semantic_service = semantic_service
         self._session_factory = session_factory
+        self._observation_store = observation_store or default_observation_store
         self._query_engine = QueryEngine(semantic_service)
 
     @property
@@ -120,13 +127,20 @@ class QueryDataTool:
                     sort=sort,
                 )
                 logger.info(f"[TOOL SUCCESS] query_data retrieved {len(records)} records for entity '{entity}'.")
+                observation_id = self._observation_store.put(entity, records)
                 return ToolResult(
                     status="success",
                     data={
                         "entity": entity,
                         "count": len(records),
                         "records": records,
+                        "observation_id": observation_id,
                     },
+                    message=(
+                        f"{len(records)} record(s) retrieved. Pass 'observation_id' "
+                        f"('{observation_id}') to render_view to display them without "
+                        "copying rows."
+                    ),
                 )
         except Exception as exc:
             logger.exception(f"[TOOL EXECUTION EXCEPTION] query_data failed for entity '{entity}': {exc}")

@@ -27,27 +27,32 @@ conservé pour compatibilité.
 
 ### Tâches
 
-- [ ] T1.1 — `ToolResult`/observation : stocker les records bruts des
+- [x] T1.1 — `ToolResult`/observation : stocker les records bruts des
       `query_data` réussis dans un cache par `conversation_id`
-      (TTL court, ex. 10 min). Fichier : `src/axora/tools/query_data.py`,
-      stockage probablement dans `AgentContext` ou un store par session.
-- [ ] T1.2 — `render_view` : nouveau param `observation_id` ; si présent,
+      (TTL court, ex. 10 min). → `tools/observation_store.py`
+      (`ObservationStore`, TTL 10 min, 200 entrées max, store partagé
+      `default_observation_store` — pas besoin de conversation_id,
+      les ids `obs-xxx` sont uuid).
+- [x] T1.2 — `render_view` : nouveau param `observation_id` ; si présent,
       récupérer les records du cache et les passer au `ViewRegistry`
       (`data` = liste de records, + `entity`/`title` optionnels).
       Fichier : `src/axora/tools/render_view.py`.
-- [ ] T1.3 — Schéma JSON de `render_view` : documenter `observation_id`
-      comme alternative à `data` ; ajuster la description de l'outil.
-- [ ] T1.4 — Prompt système (`agent/loop.py`) : consigne "utilise
+- [x] T1.3 — Schéma JSON de `render_view` : `observation_id` documenté
+      comme alternative à `data` ; `data` n'est plus requis
+      (`required: ["view_type"]`).
+- [x] T1.4 — Prompt système (`agent/loop.py`) : consigne "utilise
       `observation_id` de la query_data pertinente ; ne recopie jamais
-      les lignes à la main".
-- [ ] T1.5 — Injection du cache dans `render_view` : le tool a besoin
-      d'accès au store d'observations → vérifier comment les tools sont
-      instanciés (`tools/registry.py`, `main.py`) et passer le store.
-- [ ] T1.6 — Tests : `test_query_engine.py` ou nouveau
-      `test_render_view_observation.py` — query → render par id,
-      id invalide → erreur propre, fallback data inline toujours OK.
-- [ ] T1.7 — Test réel : relancer "top 5 produits" sur :8011 et vérifier
-      que la vue affiche exactement les lignes agrégées.
+      les lignes à la main". + `query_data` retourne `observation_id`
+      dans `data` et un `message` indice pour le LLM.
+- [x] T1.5 — Injection du store : param optionnel `observation_store`
+      sur les deux tools, défaut = store global partagé → aucun
+      recâblage nécessaire (routes.py, cli.py inchangés).
+- [x] T1.6 — Tests : `tests/test_render_view_observation.py` (4 tests :
+      render par id, id invalide → OBSERVATION_NOT_FOUND, fallback
+      inline, observation_id retourné). 206 tests passent.
+- [x] T1.7 — Test réel : "top 5 produits 2026" sur :8011 → vue =
+      exactement la ligne agrégée (`product.name`, `product.sku`,
+      `sum_quantity`), plus de produits hallucinés.
 
 ---
 

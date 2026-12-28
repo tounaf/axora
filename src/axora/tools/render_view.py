@@ -1,13 +1,24 @@
 from typing import Any
 from axora.tools.interface import ToolResult
+from axora.tools.observation_store import ObservationStore, default_observation_store
 from axora.views.registry import ViewRegistry
 
 
 class RenderViewTool:
-    """Generic tool allowing the agent or UI to construct an interactive view payload (table, chart, metrics)."""
+    """Generic tool allowing the agent or UI to construct an interactive view payload (table, chart, metrics).
 
-    def __init__(self, view_registry: ViewRegistry) -> None:
+    Accepts either inline `data` or an `observation_id` referencing records
+    previously returned by query_data — the latter avoids copying rows
+    through the LLM context and prevents fabricated view content.
+    """
+
+    def __init__(
+        self,
+        view_registry: ViewRegistry,
+        observation_store: ObservationStore | None = None,
+    ) -> None:
         self._view_registry = view_registry
+        self._observation_store = observation_store or default_observation_store
 
     @property
     def name(self) -> str:
@@ -18,7 +29,9 @@ class RenderViewTool:
         types = self._view_registry.list_types()
         return (
             f"Formats business data into a rich interactive UI component. "
-            f"Supported view_types: {types}. For tables, provide records; for charts, provide series."
+            f"Supported view_types: {types}. For tables, provide records; for charts, provide series. "
+            f"Prefer passing 'observation_id' from a query_data result instead of copying "
+            f"records into 'data'."
         )
 
     @property
@@ -34,18 +47,45 @@ class RenderViewTool:
                     "type": "string",
                     "description": "Descriptive title for the view component",
                 },
+                "observation_id": {
+                    "type": "string",
+                    "description": (
+                        "Id returned by query_data ('observation_id' field). The view is built "
+                        "from those exact records — use this instead of copying rows into 'data'."
+                    ),
+                },
+                "entity": {
+                    "type": "string",
+                    "description": "Entity name for display labeling (optional when using observation_id).",
+                },
                 "data": {
                     "type": "object",
-                    "description": "Payload containing records, series, or metric cards",
+                    "description": "Payload containing records, series, or metric cards (ignored when observation_id is provided).",
                 },
             },
-            "required": ["view_type", "data"],
+            "required": ["view_type"],
         }
 
     async def execute(self, arguments: dict[str, Any]) -> ToolResult:
         view_type = arguments.get("view_type", "table")
         title = arguments.get("title", "")
+        entity_name = arguments.get("entity")
         data = arguments.get("data", {})
+        observation_id = arguments.get("observation_id")
+
+        if observation_id:
+            entry = self._observation_store.get(observation_id)
+            if entry is None:
+                return ToolResult(
+                    status="error",
+                    error_code="OBSERVATION_NOT_FOUND",
+                    message=(
+                        f"No stored query result for observation_id '{observation_id}'. "
+                        "It may have expired — re-run the query_data call."
+                    ),
+                )
+            data = entry["records"]
+            entity_name = entity_name or entry["entity"]
 
         if not self._view_registry.has(view_type):
             return ToolResult(
@@ -55,7 +95,9 @@ class RenderViewTool:
             )
 
         try:
-            view_payload = self._view_registry.build_view(view_type, data, title=title)
+            view_payload = self._view_registry.build_view(
+                view_type, data, title=title, entity_name=entity_name
+            )
             return ToolResult(
                 status="success",
                 data=view_payload.model_dump(),
