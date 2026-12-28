@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # Groq Specific Settings (Free Ultra-Fast API Tokens)
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
 
     # NVIDIA NIM Specific Settings (Free API Tokens)
     NVIDIA_API_KEY: str = ""
@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     OLLAMA_API_KEY: str = "ollama"
     OLLAMA_BASE_URL: str = "http://localhost:11434/v1"
     OLLAMA_MODEL: str = "llama3:latest"
+    OLLAMA_TIMEOUT: float = 180.0
 
     # Agent Loop Settings
     MAX_AGENT_ITERATIONS: int = 8

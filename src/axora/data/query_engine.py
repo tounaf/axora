@@ -38,9 +38,17 @@ class QueryEngine:
         logger.info(f"[QUERY ENGINE] Building SQL select for entity '{entity_name}' (table '{table_name}') with {len(filters)} filters.")
 
         for flt in filters:
-            path = flt.get("path")
-            operator = flt.get("operator", "equals")
-            value = flt.get("value")
+            if isinstance(flt, (list, tuple)):
+                if len(flt) >= 3:
+                    path, operator, value = flt[0], flt[1], flt[2]
+                elif len(flt) == 2:
+                    path, operator, value = flt[0], "equals", flt[1]
+                else:
+                    continue
+            else:
+                path = flt.get("path")
+                operator = flt.get("operator", "equals")
+                value = flt.get("value")
 
             if not path:
                 continue
@@ -58,6 +66,8 @@ class QueryEngine:
             elif len(parts) == 2:
                 rel_name, target_attr = parts[0], parts[1]
                 rel_def = entity_def.relationships.get(rel_name)
+                if rel_def is None:
+                    rel_def = self._match_relationship_fuzzy(entity_def, rel_name)
 
                 if rel_def:
                     target_entity_def = self._semantic_service.get_entity_details(rel_def.target)
@@ -280,6 +290,23 @@ class QueryEngine:
                 candidates.append(back_rel.column)
             candidates += [f"{back_name}_id"]
         return next((c for c in candidates if c in target_table.c), None)
+
+    def _match_relationship_fuzzy(self, entity_def: EntityDefinition, rel_name: str):
+        """Tolerate singular/plural or target-entity-name guesses for filter paths.
+
+        LLMs often emit 'association.nom' when the declared relationship is
+        'associations' (or name the target entity instead of the relation).
+        """
+        wanted = rel_name.lower().rstrip("s")
+        for name, rdef in entity_def.relationships.items():
+            if name.lower().rstrip("s") == wanted:
+                return rdef
+        for rdef in entity_def.relationships.values():
+            target = self._semantic_service.get_entity_details(rdef.target)
+            target_name = (target.name if target else rdef.target).lower()
+            if target_name.rstrip("s") == wanted:
+                return rdef
+        return None
 
     def _resolve_join_columns(
         self,

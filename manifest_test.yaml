@@ -596,10 +596,17 @@ model:
           column: description
           type: text
           description: Attribut description de Role
+        nom:
+          column: name
+          type: string
       synonyms:
       - fonction
       - titre
       - responsabilite
+      - role
+      - responsable
+      - chef
+      - mandat
       relationships:
         role_assignments:
           target: RoleAssignment
@@ -609,7 +616,9 @@ model:
           cardinality: many-to-many
           through: permission
     RoleAssignment:
-      description: Attribution d'un rôle à un membre dans un contexte spécifique.
+      description: Attribution d'un rôle à un membre dans un contexte (association,
+        groupe, fiangonana). Répond aux questions 'qui est responsable / trésorier
+        / secrétaire de …'.
       storage:
         table: role_assignment
         id: id
@@ -657,6 +666,10 @@ model:
           description: Attribut is_active de RoleAssignment
       synonyms:
       - role_assignment
+      - responsable
+      - mandat
+      - attribution_role
+      - qui_est_responsable
       relationships:
         sous_groupe_context:
           target: SousGroupe

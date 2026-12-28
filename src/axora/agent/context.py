@@ -1,7 +1,10 @@
+import json
 from typing import Any
 from pydantic import BaseModel, Field
 from axora.agent.decisions import ToolCall
 from axora.tools.interface import ToolResult
+
+_MAX_OBSERVATION_PAYLOAD = 12000
 
 
 class Observation(BaseModel):
@@ -34,11 +37,38 @@ class AgentContext(BaseModel):
         if self.observations:
             prompt_parts.append("\n=== Tool Execution Observations ===")
             for idx, obs in enumerate(self.observations, 1):
+                payload = self._serialize_observation_data(obs.result.data)
                 prompt_parts.append(
                     f"[{idx}] Tool: '{obs.tool_call.name}' | Args: {obs.tool_call.arguments}\n"
                     f"    Result Status: {obs.result.status}\n"
-                    f"    Data/Payload: {obs.result.data}\n"
+                    f"    Data/Payload: {payload}\n"
                     f"    Message: {obs.result.message or 'N/A'}"
                 )
 
         return "\n".join(prompt_parts)
+
+    @staticmethod
+    def _serialize_observation_data(data: Any) -> str:
+        """Serialize tool data for the prompt, keeping valid JSON by trimming
+        large record lists instead of cutting mid-payload."""
+        try:
+            payload = json.dumps(data, default=str, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return str(data)[:_MAX_OBSERVATION_PAYLOAD] + "…[tronqué]"
+        if len(payload) <= _MAX_OBSERVATION_PAYLOAD:
+            return payload
+
+        if isinstance(data, dict) and isinstance(data.get("records"), list):
+            records = data["records"]
+            for keep in (10, 5, 2, 1):
+                if len(records) <= keep:
+                    break
+                trimmed = {
+                    **data,
+                    "records": records[:keep],
+                    "truncated_records": len(records) - keep,
+                }
+                payload = json.dumps(trimmed, default=str, ensure_ascii=False)
+                if len(payload) <= _MAX_OBSERVATION_PAYLOAD:
+                    return payload
+        return payload[:_MAX_OBSERVATION_PAYLOAD] + "…[tronqué]"

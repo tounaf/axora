@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -152,7 +153,7 @@ class MockLLMAdapter:
 
             if data_lines:
                 raw_data_str = data_lines[0].split("Data/Payload:")[-1].strip()
-                parsed_data = eval(raw_data_str) if raw_data_str.startswith("{") else {}
+                parsed_data = _parse_observation_payload(raw_data_str)
 
                 records = parsed_data.get("records", []) if isinstance(parsed_data, dict) else []
                 entity = parsed_data.get("entity", "enregistrement") if isinstance(parsed_data, dict) else "enregistrement"
@@ -192,6 +193,23 @@ def _clean_json_text(text: str) -> str:
     return clean
 
 
+def _parse_observation_payload(raw_data_str: str) -> dict:
+    """Parse an observation payload serialized as JSON or Python repr."""
+    if not raw_data_str.startswith("{"):
+        return {}
+    try:
+        return json.loads(raw_data_str)
+    except (json.JSONDecodeError, ValueError):
+        pass
+    try:
+        import ast
+
+        parsed = ast.literal_eval(raw_data_str)
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, SyntaxError):
+        return {}
+
+
 def format_observation_records(prompt: str) -> str | None:
     """Dynamically parses observation records from prompt context if present."""
     if not prompt or "=== Tool Execution Observations ===" not in prompt:
@@ -202,8 +220,7 @@ def format_observation_records(prompt: str) -> str | None:
         data_lines = [line for line in obs_part.splitlines() if "Data/Payload:" in line or "'records':" in line]
         if data_lines:
             raw_data_str = data_lines[0].split("Data/Payload:")[-1].strip()
-            import ast
-            parsed_data = ast.literal_eval(raw_data_str) if raw_data_str.startswith("{") else {}
+            parsed_data = _parse_observation_payload(raw_data_str)
             if isinstance(parsed_data, dict):
                 records = parsed_data.get("records", [])
                 entity = parsed_data.get("entity", "enregistrement")
@@ -331,6 +348,17 @@ class GroqLLMAdapter:
     def model_name(self) -> str:
         return self._model
 
+    @staticmethod
+    def _retry_delay_seconds(resp, attempt: int) -> float:
+        """Parse provider retry hints (e.g. Groq 'try again in 14.19s') else exponential backoff."""
+        try:
+            match = re.search(r"try again in ([0-9]+(?:\.[0-9]+)?)s", resp.text or "")
+            if match:
+                return min(float(match.group(1)) + 0.5, 30.0)
+        except Exception:
+            pass
+        return min(2.0 * (2 ** attempt), 20.0)
+
     async def decide(
         self,
         prompt: str,
@@ -378,24 +406,36 @@ class GroqLLMAdapter:
             else:
                 body["response_format"] = {"type": "json_object"}
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.post(f"{self._base_url}/chat/completions", headers=headers, json=body)
-                if resp.is_error:
-                    try:
-                        err_data = resp.json()
-                        failed_gen = err_data.get("error", {}).get("failed_generation")
-                        if failed_gen:
-                            logger.info("[GROQ LLM API] Recovering decision from failed_generation payload.")
-                            return parse_agent_decision_from_json(failed_gen, prompt=prompt)
-                    except Exception as recovery_exc:
-                        logger.debug(f"[GROQ LLM API] Recovery attempt failed: {recovery_exc}")
+            max_attempts = 4
+            retryable_statuses = {429, 500, 502, 503, 504}
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                for attempt in range(max_attempts):
+                    resp = await client.post(f"{self._base_url}/chat/completions", headers=headers, json=body)
+                    if resp.is_error:
+                        if resp.status_code in retryable_statuses and attempt < max_attempts - 1:
+                            delay = self._retry_delay_seconds(resp, attempt)
+                            logger.warning(
+                                f"[GROQ LLM API] {resp.status_code} rate-limit/server error "
+                                f"(attempt {attempt + 1}/{max_attempts}) -> retry in {delay:.1f}s."
+                            )
+                            await asyncio.sleep(delay)
+                            continue
+                        try:
+                            err_data = resp.json()
+                            failed_gen = err_data.get("error", {}).get("failed_generation")
+                            if failed_gen:
+                                logger.info("[GROQ LLM API] Recovering decision from failed_generation payload.")
+                                return parse_agent_decision_from_json(failed_gen, prompt=prompt)
+                        except Exception as recovery_exc:
+                            logger.debug(f"[GROQ LLM API] Recovery attempt failed: {recovery_exc}")
 
-                    logger.error(
-                        f"[GROQ LLM API ERROR] Status: {resp.status_code} | "
-                        f"Response: {resp.text}"
-                    )
+                        logger.error(
+                            f"[GROQ LLM API ERROR] Status: {resp.status_code} | "
+                            f"Response: {resp.text}"
+                        )
 
-                resp.raise_for_status()
+                    resp.raise_for_status()
+                    break
                 data = resp.json()
                 msg = data["choices"][0]["message"]
 
@@ -722,12 +762,12 @@ class OllamaLLMAdapter:
         model: str | None = None,
         base_url: str | None = None,
         api_key: str | None = None,
-        timeout: float = 60.0,
+        timeout: float | None = None,
     ) -> None:
         self._model = model or settings.OLLAMA_MODEL or settings.LLM_MODEL
         self._base_url = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
         self._api_key = api_key or settings.OLLAMA_API_KEY or "ollama"
-        self._timeout = timeout
+        self._timeout = timeout or settings.OLLAMA_TIMEOUT
 
     @property
     def provider_name(self) -> str:
@@ -824,7 +864,10 @@ class OllamaLLMAdapter:
                 return parse_agent_decision_from_json(raw_json, prompt=prompt)
 
         except Exception as exc:
-            logger.warning(f"[OLLAMA LLM API CALL FAILED] {exc}. Falling back to Dynamic Mock LLM Adapter.")
+            logger.warning(
+                f"[OLLAMA LLM API CALL FAILED] {type(exc).__name__}: {exc}. "
+                "Falling back to Dynamic Mock LLM Adapter."
+            )
             fallback = MockLLMAdapter()
             return await fallback.decide(prompt, tools_schema, system_instruction)
 
