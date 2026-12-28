@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Google Gemini / Google AI Studio Settings (Free API Tokens at aistudio.google.com)
     GEMINI_API_KEY: str = ""
     GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 
     # OpenAI-compatible endpoint (OpenRouter, GitHub Models, Cerebras, etc.)
     OPENAI_COMPAT_API_KEY: str = ""
