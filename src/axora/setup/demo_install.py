@@ -85,7 +85,9 @@ def _port_in_use(port: int) -> bool:
 
 
 def _default_state_dir() -> Path:
-    return Path.home() / ".config" / "axora" / "installations"
+    from axora.setup.private_files import default_state_dir
+
+    return default_state_dir()
 
 
 def _validate_ports(api_port: int, postgres_port: int) -> None:

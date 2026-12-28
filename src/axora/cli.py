@@ -206,14 +206,25 @@ def run_install(args: argparse.Namespace) -> None:
         _run_demo_install(args, report)
         return
 
+    if getattr(args, "native", False):
+        _run_native_install(args, report)
+        return
+
     if args.check:
         print(render_check_report(report))
         if not report.compatible:
             raise SystemExit(1)
         return
 
-    plan = build_install_plan(report, mysql_profile=args.mysql)
-    print(render_install_plan(plan))
+    plans = []
+    if report.docker_path_ready:
+        plans.append(build_install_plan(report, mysql_profile=args.mysql))
+    if report.native_ready:
+        plans.append(build_install_plan(report, native_profile=True))
+    if not plans:
+        plans.append(build_install_plan(report, mysql_profile=args.mysql))
+    for install_plan in plans:
+        print(render_install_plan(install_plan))
 
 
 def _run_demo_install(args: argparse.Namespace, report) -> None:
@@ -230,8 +241,9 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
 
     plan = build_install_plan(report)
     print(render_install_plan(plan))
-    if not report.compatible:
-        print("Installation interrompue : des prérequis sont bloqués (voir ci-dessus).")
+    if not report.docker_path_ready:
+        print("Installation interrompue : les prérequis du profil démo Docker sont bloqués (voir ci-dessus).")
+        print("Alternative sans Docker : axora install --native")
         raise SystemExit(1)
 
     if not args.yes:
@@ -296,6 +308,168 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
     if result.reused_installation:
         print("- Installation existante réutilisée : configuration et volumes conservés.")
     _configure_llm(args, result)
+
+
+def _run_native_install(args: argparse.Namespace, report) -> None:
+    """Native (no-Docker) install: venv + SQLite + launchers, no service started."""
+    from axora.extensions.environment.planner import build_install_plan
+    from axora.extensions.environment.report import render_install_plan
+    from axora.setup.native_install import NativeInstallError, install_native
+
+    if args.mysql:
+        raise SystemExit(
+            "--native et --mysql sont mutuellement exclusifs : le profil natif "
+            "utilise SQLite embarqué. Utilisez install-mysql pour un import "
+            "de dump MySQL via Docker."
+        )
+
+    plan = build_install_plan(report, native_profile=True)
+    print(render_install_plan(plan))
+    if not report.native_ready:
+        print("Installation interrompue : des prérequis natifs sont bloqués (voir ci-dessus).")
+        raise SystemExit(1)
+
+    if not args.yes:
+        try:
+            answer = input(
+                "Confirmez-vous l'installation native Axora "
+                "(venv Python, base SQLite, scripts de lancement) ? [oui/Non] "
+            ).strip().lower()
+        except EOFError as exc:
+            raise NativeInstallError(
+                "Confirmation interactive indisponible. Relancez avec --yes "
+                "uniquement si vous acceptez le plan affiché."
+            ) from exc
+        if answer not in ("oui", "o", "yes", "y"):
+            print("Installation annulée ; aucune ressource n'a été créée.")
+            return
+
+    def _approve_existing_schema(diff_text: str) -> bool:
+        print("La base SQLite contient déjà des tables. Diff prévu :")
+        print(diff_text)
+        try:
+            answer = input(
+                "Appliquer ces modifications sur la base existante ? [oui/Non] "
+            ).strip().lower()
+        except EOFError:
+            return False
+        return answer in ("oui", "o", "yes", "y")
+
+    try:
+        result = install_native(
+            api_port=args.api_port,
+            ports_explicit=args.api_port != 8000,
+            state_dir=args.state_dir,
+            seed=getattr(args, "seed", False),
+            approve_existing_schema=_approve_existing_schema,
+            progress_callback=_display_progress,
+        )
+    except NativeInstallError as exc:
+        publish_progress(
+            _display_progress,
+            phase="installation",
+            event_type="error",
+            status="failed",
+            message="L'installation native d'Axora a échoué.",
+        )
+        raise SystemExit(f"Échec installation Axora : {exc}") from exc
+
+    print("Installation Axora (profil natif) terminée.")
+    print(f"- Dossier d'installation : {result.state_dir}")
+    print(f"- Configuration           : {result.env_file} (permissions privées, non affichée)")
+    print(f"- Base SQLite             : {result.db_path}")
+    print(f"- API (une fois lancée)   : {result.api_url}")
+    print(f"- Lancer l'API            : {result.api_launcher}")
+    print(f"- Lancer le chat CLI      : {result.chat_launcher}")
+    print("- Aucune instance n'est démarrée : lancez le script API quand vous voulez.")
+    if result.reused_installation:
+        print("- Installation existante réutilisée : configuration et données conservées.")
+    _configure_native_llm(args, result)
+
+
+def _configure_native_llm(args: argparse.Namespace, result) -> None:
+    """Configure the LLM provider in the native env file (no service to restart)."""
+    import getpass
+    import os
+
+    from axora.setup.llm_setup import (
+        env_updates_for_provider,
+        get_provider_spec,
+        test_provider_connectivity,
+        upsert_env_values,
+    )
+    from axora.setup.native_install import NativeInstallError, record_llm_provider
+
+    state_path = result.state_dir / "axora-native-install.json"
+    provider = getattr(args, "llm_provider", None)
+    if provider is None:
+        provider = "mock" if args.yes else _choose_llm_provider()
+
+    try:
+        spec = get_provider_spec(provider)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    if spec.name == "mock":
+        record_llm_provider(state_path, "mock", None)
+        print(
+            "- Fournisseur LLM : mock (mode démo). Aucune clé externe n'a été "
+            "configurée ; relancez avec --llm-provider pour activer un modèle réel."
+        )
+        return
+
+    api_key = os.environ.get("AXORA_LLM_API_KEY", "")
+    if not api_key and not args.yes:
+        try:
+            api_key = getpass.getpass(
+                f"Clé API {spec.label} (saisie masquée, jamais affichée ni journalisée) : "
+            ).strip()
+        except EOFError:
+            api_key = ""
+    model = getattr(args, "llm_model", None) or spec.default_model
+    base_url = getattr(args, "llm_base_url", None)
+
+    if spec.name == "openai-compatible" and (not model or not (base_url or spec.default_base_url)):
+        print(
+            "- Fournisseur LLM : openai-compatible exige --llm-model et "
+            "--llm-base-url (ex. https://openrouter.ai/api/v1). "
+            "Mode démo (mock) conservé."
+        )
+        record_llm_provider(state_path, "mock", None)
+        return
+
+    if spec.key_required and not api_key:
+        print(
+            "- Fournisseur LLM : aucune clé fournie ; mode démo (mock) conservé. "
+            "Relancez avec AXORA_LLM_API_KEY ou une saisie interactive."
+        )
+        record_llm_provider(state_path, "mock", None)
+        return
+
+    ok, detail = test_provider_connectivity(
+        spec, api_key=api_key or None, base_url=base_url
+    )
+    if not ok:
+        print(
+            f"- Fournisseur LLM : connectivité impossible ({detail}). "
+            "Mode démo (mock) conservé ; vérifiez la clé et le réseau puis relancez."
+        )
+        record_llm_provider(state_path, "mock", None)
+        return
+
+    try:
+        updates = env_updates_for_provider(
+            spec, api_key=api_key or None, model=model, base_url=base_url
+        )
+        upsert_env_values(result.env_file, updates)
+    except (ValueError, NativeInstallError) as exc:
+        raise SystemExit(f"Échec configuration LLM : {exc}") from exc
+
+    record_llm_provider(state_path, spec.name, model)
+    print(
+        f"- Fournisseur LLM : {spec.name} (modèle : {model}) — "
+        "connectivité vérifiée. Prendra effet au prochain lancement de l'API."
+    )
 
 
 def _configure_mysql_llm(args: argparse.Namespace, result) -> None:
@@ -659,6 +833,11 @@ def main():
         "--demo",
         action="store_true",
         help="Exécuter l'installation du profil démo (PostgreSQL + API) après confirmation",
+    )
+    install_mode.add_argument(
+        "--native",
+        action="store_true",
+        help="Exécuter l'installation native sans Docker (venv Python + SQLite)",
     )
     parser_install_env.add_argument(
         "--mysql",

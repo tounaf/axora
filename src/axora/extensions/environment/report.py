@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import platform
+import sys
 from dataclasses import replace
 from pathlib import Path
 from collections.abc import Callable
 
-from axora.extensions.environment.detector import detect_system, find_axora_root
+from axora.extensions.environment.detector import (
+    detect_system,
+    find_axora_root,
+    find_axora_source_root,
+)
+from axora.setup.private_files import default_state_dir
 from axora.extensions.environment.docker.client import (
     CommandRunner,
     detect_docker,
@@ -29,11 +35,171 @@ _STATUS_LABELS = {
 }
 
 
+def _port_in_use(port: int) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _dir_writable(path: Path) -> bool:
+    """Read-only check: is the nearest existing ancestor of ``path`` writable?"""
+    import os
+
+    candidate = path
+    while not candidate.exists():
+        parent = candidate.parent
+        if parent == candidate:
+            return False
+        candidate = parent
+    try:
+        return os.access(candidate, os.W_OK)
+    except OSError:
+        return False
+
+
+def _native_viable(native_checks: tuple[PrerequisiteCheck, ...], containerized: bool) -> bool:
+    return (
+        not containerized
+        and bool(native_checks)
+        and all(check.status != Status.BLOCKED for check in native_checks)
+    )
+
+
+def _build_native_checks(profile) -> tuple[PrerequisiteCheck, ...]:
+    checks: list[PrerequisiteCheck] = []
+
+    if profile.containerized:
+        checks.append(
+            PrerequisiteCheck(
+                "native_context",
+                Status.BLOCKED,
+                "Processus exécuté dans un conteneur",
+                "Le profil natif est destiné à une installation sur l'hôte ; "
+                "en conteneur, utilisez le mode développement (doc 1.0).",
+            )
+        )
+        return tuple(checks)
+
+    version = sys.version_info
+    python_detail = f"Python {version.major}.{version.minor}.{version.micro}"
+    if version >= (3, 12):
+        checks.append(PrerequisiteCheck("native_python", Status.OK, python_detail))
+    else:
+        checks.append(
+            PrerequisiteCheck(
+                "native_python",
+                Status.BLOCKED,
+                python_detail,
+                "Python 3.12 ou supérieur est requis pour le profil natif.",
+            )
+        )
+
+    source_root = find_axora_source_root()
+    if source_root is not None:
+        checks.append(
+            PrerequisiteCheck("native_source", Status.OK, str(source_root))
+        )
+    else:
+        checks.append(
+            PrerequisiteCheck(
+                "native_source",
+                Status.BLOCKED,
+                "src/axora et requirements.txt introuvables",
+                "Lancez la commande depuis une installation source Axora complète.",
+            )
+        )
+
+    state_dir = default_state_dir()
+    if _dir_writable(state_dir):
+        checks.append(
+            PrerequisiteCheck("native_state_dir", Status.OK, str(state_dir))
+        )
+    else:
+        checks.append(
+            PrerequisiteCheck(
+                "native_state_dir",
+                Status.BLOCKED,
+                f"Dossier d'état non accessible en écriture : {state_dir}",
+                "Vérifiez les permissions ou utilisez --state-dir vers un "
+                "dossier accessible.",
+            )
+        )
+
+    if profile.disk_free_mb is None:
+        checks.append(
+            PrerequisiteCheck("native_disk", Status.UNKNOWN, "Espace disque non mesurable")
+        )
+    elif profile.disk_free_mb < 100:
+        checks.append(
+            PrerequisiteCheck(
+                "native_disk",
+                Status.BLOCKED,
+                f"{profile.disk_free_mb} Mo libres",
+                "Moins de 100 Mo libres : libérez de l'espace avant l'installation.",
+            )
+        )
+    elif profile.disk_free_mb < 500:
+        checks.append(
+            PrerequisiteCheck(
+                "native_disk",
+                Status.WARNING,
+                f"{profile.disk_free_mb} Mo libres",
+                "Moins de 500 Mo libres : l'installation et le venv peuvent être justes.",
+            )
+        )
+    else:
+        checks.append(
+            PrerequisiteCheck(
+                "native_disk", Status.OK, f"{profile.disk_free_mb} Mo libres"
+            )
+        )
+
+    if _port_in_use(8000):
+        checks.append(
+            PrerequisiteCheck(
+                "native_port",
+                Status.WARNING,
+                "Le port local 8000 est déjà utilisé",
+                "Choisissez un autre port via --api-port lors de l'installation.",
+            )
+        )
+    else:
+        checks.append(
+            PrerequisiteCheck("native_port", Status.OK, "Port local 8000 libre")
+        )
+
+    return tuple(checks)
+
+
+def _demote_if_native(check: PrerequisiteCheck, native_ok: bool) -> PrerequisiteCheck:
+    """Turn Docker-path blockers into warnings when the native profile is viable."""
+    if check.status == Status.BLOCKED and native_ok:
+        remediation = check.remediation
+        if "--native" not in remediation:
+            remediation = (
+                f"{remediation} Le profil natif sans Docker reste disponible "
+                "(axora install --native)."
+            ).strip()
+        return PrerequisiteCheck(
+            check.name,
+            Status.WARNING,
+            check.detail,
+            remediation,
+        )
+    return check
+
+
 def _build_checks(
     profile, docker, compose
 ) -> tuple[PrerequisiteCheck, ...]:
 
     checks: list[PrerequisiteCheck] = []
+    native_checks = _build_native_checks(profile)
+    native_ok = _native_viable(native_checks, profile.containerized)
 
     if platform.system() == "Linux":
         checks.append(
@@ -43,27 +209,29 @@ def _build_checks(
         os_name = profile.os_name.lower()
         if "windows" in os_name:
             remediation = (
-                "Windows n'est pas encore pris en charge par le bootstrapper. "
-                "Procédure : installez Docker Desktop avec WSL2, puis exécutez "
-                "le parcours depuis un terminal WSL2 Linux ou attendez la prise "
-                "en charge Windows (test d'installation dédié requis)."
+                "Le profil démo Docker nécessite Linux (ou WSL2). "
+                "Le profil natif sans Docker est disponible : "
+                "axora install --native."
             )
+            status = Status.WARNING
         elif "darwin" in os_name:
             remediation = (
-                "macOS n'est pas encore pris en charge par le bootstrapper. "
-                "Procédure : utilisez une machine Linux ou attendez la prise en "
-                "charge macOS (test d'installation dédié requis)."
+                "Le profil démo Docker nécessite Linux. Le profil natif sans "
+                "Docker est disponible : axora install --native (macOS non "
+                "encore annoncé : test d'installation dédié requis)."
             )
+            status = Status.WARNING
         else:
             remediation = (
-                "Seule une installation sur Linux est prise en charge dans "
-                "cette version ; les autres plateformes seront annoncées "
+                "Seule une installation sur Linux est prise en charge pour le "
+                "profil démo ; les autres plateformes seront annoncées "
                 "uniquement après un test d'installation dédié."
             )
+            status = Status.BLOCKED
         checks.append(
             PrerequisiteCheck(
                 "os_supported",
-                Status.BLOCKED,
+                status,
                 f"{profile.os_name} {profile.os_version}".strip(),
                 remediation,
             )
@@ -101,10 +269,8 @@ def _build_checks(
         remediation = ""
     else:
         remediation = (
-            "Installez Docker Engine puis relancez. L'installation native sans "
-            "Docker et les bases externes ne sont pas prises en charge dans "
-            "cette version : elles seront annoncées uniquement après un test "
-            "d'installation dédié."
+            "Installez Docker Engine puis relancez, ou utilisez le profil "
+            "natif sans Docker : axora install --native."
         )
     checks.append(
         PrerequisiteCheck(
@@ -190,6 +356,8 @@ def _build_checks(
             )
         )
 
+    checks = [_demote_if_native(check, native_ok) for check in checks]
+    checks.extend(native_checks)
     return tuple(checks)
 
 
@@ -269,10 +437,20 @@ def render_check_report(report: EnvironmentReport) -> str:
         for resource in report.compose.axora_resources:
             lines.append(f"  - {resource.kind} : {resource.name}")
 
+    viable = []
+    if report.docker_path_ready:
+        viable.append("docker")
+    if report.native_ready:
+        viable.append("natif")
+    if viable:
+        verdict = f"compatible (profils : {', '.join(viable)})"
+    else:
+        verdict = "incompatible"
+
     lines += [
         "",
         "Mode lecture seule : aucune ressource n'a été créée ni modifiée.",
-        f"Verdict      : {'compatible' if report.compatible else 'incompatible'}",
+        f"Verdict      : {verdict}",
         "=" * 60,
     ]
     return "\n".join(lines)

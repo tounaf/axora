@@ -198,4 +198,60 @@ PYTHONPATH=src pytest
 
 ---
 
+## 6. Installation automatisée native (recommandé — sans Docker ni PostgreSQL)
+
+Depuis la spec v3.9, Axora propose un parcours d'installation **automatisé sans Docker** : environnement virtuel Python isolé + base **SQLite embarquée** + scripts de lancement générés. Il fonctionne sous **Windows, Linux et macOS** (hôte, non conteneurisé) avec seulement **Python 3.12+** comme prérequis.
+
+### Windows (PowerShell ou invite de commandes)
+
+```powershell
+cd <dépôt axora>
+$env:PYTHONPATH = "src"
+python -m axora.cli install --native --seed --yes
+```
+
+Le dossier d'installation est créé sous `%LOCALAPPDATA%\axora\installations\native\` et contient :
+
+- `venv/` — environnement Python isolé avec toutes les dépendances ;
+- `axora-native.env` — configuration privée (`DATABASE_URL` SQLite, fournisseur LLM) ;
+- `axora.db` — base SQLite (schéma appliqué, seed optionnel via `--seed`) ;
+- `axora-api.cmd` / `axora-api.ps1` — lance l'API FastAPI sur `http://127.0.0.1:8000` ;
+- `axora-chat.cmd` / `axora-chat.ps1` — lance le chat CLI.
+
+Pour démarrer l'API :
+
+```powershell
+& "$env:LOCALAPPDATA\axora\installations\native\axora-api.ps1"
+# ou : C:\Users\<vous>\AppData\Local\axora\installations\native\axora-api.cmd
+```
+
+Puis ouvrez `http://127.0.0.1:8000/ui` (tableau de bord) ou `http://127.0.0.1:8000/health/components` (état détaillé).
+
+### Linux / macOS
+
+```bash
+cd <dépôt axora>
+PYTHONPATH=src python -m axora.cli install --native --seed --yes
+```
+
+Le dossier d'installation est `~/.config/axora/installations/native/` avec les scripts `axora-api.sh` et `axora-chat.sh` :
+
+```bash
+~/.config/axora/installations/native/axora-api.sh
+```
+
+### Options utiles
+
+| Option | Effet |
+|---|---|
+| `--api-port 8080` | Choisir un autre port que 8000 |
+| `--state-dir <chemin>` | Installer dans un dossier personnalisé |
+| `--seed` | Charger les données de démonstration (base neuve uniquement) |
+| `--llm-provider gemini` (+ `--llm-model`, `--llm-base-url`) | Configurer un fournisseur LLM réel ; la clé est demandée de façon masquée ou via `AXORA_LLM_API_KEY` |
+| `install --check` | Inventaire lecture seule : affiche la faisabilité des profils Docker **et** natif |
+
+> **Limites du profil natif :** base SQLite (mono-utilisateur, pas de PostgreSQL) ; Axora reste dépendant du code source (`PYTHONPATH=src`) ; aucune désinstallation automatique — supprimez simplement le dossier d'installation. Pour un déploiement multi-utilisateur ou des volumes importants, préférez le profil Docker (`install --demo`, Linux) ou le guide manuel ci-dessus avec PostgreSQL.
+
+---
+
 **Axora — From intent to action.**

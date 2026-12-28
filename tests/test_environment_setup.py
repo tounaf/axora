@@ -350,6 +350,13 @@ def test_build_install_plan_reports_existing_resources_and_busy_ports(
 # --- report orchestration ---
 
 
+def _mock_native_checks(monkeypatch, checks=()):
+    """Isolate Docker-path assertions from the real native-profile checks."""
+    monkeypatch.setattr(
+        report_module, "_build_native_checks", lambda profile: tuple(checks)
+    )
+
+
 def test_build_environment_report_marks_blocked_checks(tmp_path, monkeypatch):
     monkeypatch.setattr(report_module, "find_axora_root", lambda start=None: tmp_path)
     monkeypatch.setattr(
@@ -357,6 +364,7 @@ def test_build_environment_report_marks_blocked_checks(tmp_path, monkeypatch):
         "detect_system",
         lambda project_root=None: _profile(tmp_path),
     )
+    _mock_native_checks(monkeypatch)
     monkeypatch.setattr(
         report_module,
         "detect_docker",
@@ -379,9 +387,57 @@ def test_build_environment_report_marks_blocked_checks(tmp_path, monkeypatch):
     report = report_module.build_environment_report()
 
     assert report.compatible is False
+    assert report.docker_path_ready is False
+    assert report.native_ready is False
     statuses = {check.name: check.status for check in report.checks}
     assert statuses["docker_daemon"] == Status.BLOCKED
     assert statuses["docker_cli"] == Status.OK
+
+
+def test_build_environment_report_demotes_docker_when_native_viable(tmp_path, monkeypatch):
+    monkeypatch.setattr(report_module, "find_axora_root", lambda start=None: tmp_path)
+    monkeypatch.setattr(
+        report_module,
+        "detect_system",
+        lambda project_root=None: _profile(tmp_path),
+    )
+    _mock_native_checks(
+        monkeypatch,
+        checks=(
+            PrerequisiteCheck("native_python", Status.OK, "Python 3.15.3"),
+            PrerequisiteCheck("native_source", Status.OK, str(tmp_path)),
+        ),
+    )
+    monkeypatch.setattr(
+        report_module,
+        "detect_docker",
+        lambda **kwargs: _docker_env(
+            cli_available=False,
+            cli_version=None,
+            daemon_available=False,
+            server_version=None,
+            compose_version=None,
+            error_kind=DockerErrorKind.CLI_ABSENT,
+            error_detail="Docker CLI introuvable",
+        ),
+    )
+    monkeypatch.setattr(
+        report_module,
+        "inspect_compose",
+        lambda root, runner=None: _compose_inventory(),
+    )
+    monkeypatch.setattr(
+        report_module, "list_axora_resources", lambda runner=None: ()
+    )
+
+    report = report_module.build_environment_report()
+
+    assert report.compatible is True
+    assert report.native_ready is True
+    assert report.docker_path_ready is False
+    statuses = {check.name: check.status for check in report.checks}
+    assert statuses["docker_cli"] == Status.WARNING
+    assert statuses["docker_daemon"] == Status.WARNING
 
 
 def test_build_environment_report_compatible(tmp_path, monkeypatch):

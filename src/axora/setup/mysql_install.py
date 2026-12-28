@@ -16,6 +16,7 @@ from axora.progress import ProgressCallback, publish_progress
 from axora.extensions.bdd.introspector import SQLDumpParser, introspect_sql_file
 from axora.setup.private_files import (
     PrivateFileError,
+    default_state_dir,
     ensure_private_dir,
     write_private_file,
 )
@@ -448,7 +449,7 @@ def _install_mysql_from_dump(
         message=f"Docker {server_version} et Compose {compose_version} sont disponibles.",
     )
     install_state_dir = Path(
-        state_dir or Path.home() / ".config" / "axora" / "installations"
+        state_dir or default_state_dir()
     ).expanduser().resolve()
     _ensure_private_state_dir(install_state_dir)
     state_path = install_state_dir / "mysql-compose.json"
@@ -662,7 +663,7 @@ def configure_mysql_llm(
     )
 
     install_state_dir = Path(
-        state_dir or Path.home() / ".config" / "axora" / "installations"
+        state_dir or default_state_dir()
     ).expanduser().resolve()
     state_path = install_state_dir / "mysql-compose.json"
     env_path = install_state_dir / "mysql-compose.env"

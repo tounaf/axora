@@ -112,19 +112,31 @@ class InstallationStatusTool:
         blocking = [check for check in checks if check["status"] == "blocked"]
         warnings = [check for check in checks if check["status"] == "warning"]
 
-        guidance = (
-            "Axora est installable : lancez `axora install --demo` pour démarrer "
-            "l'installation guidée du profil démo."
-            if report.compatible
-            else "Des prérequis bloquent l'installation. Corrigez les points « blocked » "
-            "ci-dessous (procédures indiquées dans remediation), puis relancez "
-            "`axora install --check` pour revérifier."
-        )
+        if report.docker_path_ready:
+            guidance = (
+                "Axora est installable via le profil démo Docker : lancez "
+                "`axora install --demo` pour démarrer l'installation guidée."
+            )
+        elif report.native_ready:
+            guidance = (
+                "Axora est installable sans Docker via le profil natif : "
+                "lancez `axora install --native` (venv Python + SQLite, "
+                "scripts de lancement générés)."
+            )
+        else:
+            guidance = (
+                "Des prérequis bloquent l'installation. Corrigez les points "
+                "« blocked » ci-dessous (procédures indiquées dans "
+                "remediation), puis relancez `axora install --check` pour "
+                "revérifier."
+            )
 
         return ToolResult(
             status="success",
             data={
                 "compatible": report.compatible,
+                "docker_path_ready": report.docker_path_ready,
+                "native_ready": report.native_ready,
                 "os": f"{report.profile.os_name} {report.profile.os_version}".strip(),
                 "checks": checks,
                 "blocking_count": len(blocking),

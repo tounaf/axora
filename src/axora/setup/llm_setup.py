@@ -129,7 +129,8 @@ def upsert_env_values(env_path: Path, updates: dict[str, str]) -> None:
 
         output.append(f"{key}={shlex.quote(value)}")
     env_path.write_text("\n".join(output) + "\n", encoding="utf-8")
-    os.chmod(env_path, 0o600)
+    if os.name != "nt":
+        os.chmod(env_path, 0o600)
 
 
 def env_updates_for_provider(

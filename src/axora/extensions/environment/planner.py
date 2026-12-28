@@ -82,6 +82,59 @@ def _mysql_actions() -> tuple[PlanAction, ...]:
     )
 
 
+def _native_actions() -> tuple[PlanAction, ...]:
+    return (
+        PlanAction(
+            id="verify-native-prereqs",
+            description="Vérifier les prérequis natifs (Python, disque, dossier d'état, port) en lecture seule.",
+            requires_authorization=False,
+            reversible=True,
+        ),
+        PlanAction(
+            id="prepare-state-dir",
+            description="Créer le dossier d'installation local protégé (état, configuration, base SQLite).",
+            requires_authorization=True,
+            reversible=True,
+        ),
+        PlanAction(
+            id="create-venv",
+            description="Créer un environnement virtuel Python isolé et y installer les dépendances Axora.",
+            requires_authorization=True,
+            reversible=True,
+        ),
+        PlanAction(
+            id="write-config",
+            description="Générer la configuration locale (DATABASE_URL SQLite, modèle sémantique) avec permissions privées.",
+            requires_authorization=True,
+            reversible=True,
+        ),
+        PlanAction(
+            id="apply-schema",
+            description="Appliquer le schéma du manifeste sémantique sur la base SQLite (approbation explicite si base existante).",
+            requires_authorization=True,
+            reversible=False,
+        ),
+        PlanAction(
+            id="write-launchers",
+            description="Générer les scripts de lancement axora-api et axora-chat adaptés à l'OS.",
+            requires_authorization=True,
+            reversible=True,
+        ),
+        PlanAction(
+            id="configure-llm",
+            description="Configurer le fournisseur LLM choisi (clé saisie localement, jamais affichée).",
+            requires_authorization=False,
+            reversible=True,
+        ),
+        PlanAction(
+            id="verify-installation",
+            description="Revérifier le schéma et produire le rapport final avec les instructions de lancement.",
+            requires_authorization=False,
+            reversible=True,
+        ),
+    )
+
+
 def _collect_risks(report: EnvironmentReport) -> tuple[Risk, ...]:
     risks: list[Risk] = []
 
@@ -130,21 +183,47 @@ def _collect_risks(report: EnvironmentReport) -> tuple[Risk, ...]:
     return tuple(risks)
 
 
+def _collect_native_risks(report: EnvironmentReport) -> tuple[Risk, ...]:
+    risks: list[Risk] = []
+    for check in report.checks:
+        if check.name.startswith("native_") and check.status == "warning":
+            risks.append(Risk(description=check.detail, severity="warning"))
+    if report.profile.containerized:
+        risks.append(
+            Risk(
+                description=(
+                    "Axora tourne dans un conteneur : le profil natif est "
+                    "destiné à l'hôte."
+                ),
+                severity="critical",
+            )
+        )
+    return tuple(risks)
+
+
 def build_install_plan(
     report: EnvironmentReport,
     *,
     mysql_profile: bool = False,
+    native_profile: bool = False,
 ) -> InstallPlan:
     """Build an explicit, read-only installation plan. No mutation is performed."""
-    actions = list(_demo_actions())
-    if mysql_profile:
-        actions.extend(_mysql_actions())
+    if native_profile:
+        actions = list(_native_actions())
+    else:
+        actions = list(_demo_actions())
+        if mysql_profile:
+            actions.extend(_mysql_actions())
 
     return InstallPlan(
         report=report,
-        profile_name="mysql" if mysql_profile else "demo",
+        profile_name="native" if native_profile else ("mysql" if mysql_profile else "demo"),
         actions=tuple(actions),
-        risks=_collect_risks(report),
+        risks=(
+            _collect_native_risks(report)
+            if native_profile
+            else _collect_risks(report)
+        ),
         authorizations_required=tuple(
             action.description for action in actions if action.requires_authorization
         ),

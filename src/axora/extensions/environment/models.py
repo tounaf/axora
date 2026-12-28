@@ -106,6 +106,45 @@ class EnvironmentReport:
     def compatible(self) -> bool:
         return all(check.status != Status.BLOCKED for check in self.checks)
 
+    @property
+    def docker_path_ready(self) -> bool:
+        """True when the Docker Compose profile has every prerequisite OK.
+
+        Docker-path checks demoted to WARNING (because the native profile is
+        viable) must not count as ready: WARNING is not OK.
+        """
+        required_ok = {
+            "os_supported",
+            "docker_cli",
+            "docker_daemon",
+            "compose_plugin",
+            "axora_project",
+        }
+        required_not_blocked = {"compose_config"}
+        ok = all(
+            check.status == Status.OK
+            for check in self.checks
+            if check.name in required_ok
+        )
+        not_blocked = all(
+            check.status != Status.BLOCKED
+            for check in self.checks
+            if check.name in required_not_blocked
+        )
+        return ok and not_blocked
+
+    @property
+    def native_ready(self) -> bool:
+        """True when the native (no-Docker) profile has no blocking prerequisite."""
+        if self.profile.containerized:
+            return False
+        native_checks = [
+            check for check in self.checks if check.name.startswith("native_")
+        ]
+        return bool(native_checks) and all(
+            check.status != Status.BLOCKED for check in native_checks
+        )
+
 
 @dataclass(frozen=True)
 class InstallPlan:

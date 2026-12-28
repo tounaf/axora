@@ -17,6 +17,19 @@ def find_axora_root(start: Path | None = None) -> Path | None:
     return None
 
 
+def find_axora_source_root(start: Path | None = None) -> Path | None:
+    """Return the nearest ancestor directory containing the Axora source tree.
+
+    Unlike :func:`find_axora_root`, this does not require Docker files: the
+    native install profile only needs ``src/axora`` and ``requirements.txt``.
+    """
+    current = (start or Path.cwd()).resolve()
+    for candidate in (current, *current.parents):
+        if (candidate / "src" / "axora").is_dir() and (candidate / "requirements.txt").is_file():
+            return candidate
+    return None
+
+
 def _read_os_release() -> tuple[str, str]:
     try:
         release = platform.freedesktop_os_release()
@@ -25,7 +38,7 @@ def _read_os_release() -> tuple[str, str]:
         return platform.system(), platform.release()
 
 
-def _memory_mb() -> int | None:
+def _memory_mb_posix() -> int | None:
     try:
         for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
             if line.startswith("MemTotal:"):
@@ -33,6 +46,38 @@ def _memory_mb() -> int | None:
     except (OSError, ValueError, IndexError):
         pass
     return None
+
+
+def _memory_mb_windows() -> int | None:
+    try:
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return status.ullTotalPhys // (1024 * 1024)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _memory_mb() -> int | None:
+    if os.name == "nt":
+        return _memory_mb_windows()
+    return _memory_mb_posix()
 
 
 def _is_containerized() -> bool:
