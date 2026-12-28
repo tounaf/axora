@@ -30,6 +30,7 @@ model:
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         cotisations:
           target: Cotisation
           cardinality: one-to-many
@@ -103,18 +104,23 @@ model:
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         membre:
           target: Membre
           cardinality: many-to-one
+          column: membre_id
         groupe:
           target: Groupe
           cardinality: many-to-one
+          column: groupe_id
         enregistre_par:
           target: Membre
           cardinality: many-to-one
+          column: enregistre_par_id
         association:
           target: Association
           cardinality: many-to-one
+          column: association_id
     Don:
       description: Don financier ou matériel offert à la communauté.
       storage:
@@ -162,18 +168,23 @@ model:
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         membre:
           target: Membre
           cardinality: many-to-one
+          column: membre_id
         groupe:
           target: Groupe
           cardinality: many-to-one
+          column: groupe_id
         enregistre_par:
           target: Membre
           cardinality: many-to-one
+          column: enregistre_par_id
         association:
           target: Association
           cardinality: many-to-one
+          column: association_id
     Evenement:
       description: Culte, assemblée ou événement organisé par la communauté.
       storage:
@@ -233,15 +244,19 @@ model:
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         groupe:
           target: Groupe
           cardinality: many-to-one
+          column: groupe_id
         type_evenement:
           target: TypeEvenement
           cardinality: many-to-one
+          column: type_evenement_id
         association:
           target: Association
           cardinality: many-to-one
+          column: association_id
         medias:
           target: Media
           cardinality: one-to-many
@@ -357,6 +372,7 @@ model:
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         cotisations:
           target: Cotisation
           cardinality: one-to-many
@@ -403,6 +419,7 @@ model:
         evenement:
           target: Evenement
           cardinality: many-to-one
+          column: evenement_id
     Membre:
       description: Personne ou fidèle membre de la communauté paroissiale.
       storage:
@@ -445,18 +462,10 @@ model:
           column: photo_url
           type: string
           description: Attribut photo_url de Membre
-        password:
-          column: password
-          type: string
-          description: Attribut password de Membre
         roles:
           column: roles
           type: text
           description: Attribut roles de Membre
-        qr_code_token:
-          column: qr_code_token
-          type: string
-          description: Attribut qr_code_token de Membre
         sexe:
           column: sexe
           type: string
@@ -473,9 +482,11 @@ model:
         zone_geographique:
           target: Groupe
           cardinality: many-to-one
+          column: zone_geographique_id
         fiangonana:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_id
         cotisations:
           target: Cotisation
           cardinality: one-to-many
@@ -554,9 +565,11 @@ model:
         membre:
           target: Membre
           cardinality: many-to-one
+          column: membre_id
         scanned_by:
           target: Membre
           cardinality: many-to-one
+          column: scanned_by_id
     Role:
       description: Rôle de sécurité ou mandat organisationnel au sein de la paroisse.
       storage:
@@ -635,21 +648,27 @@ model:
         sous_groupe_context:
           target: SousGroupe
           cardinality: many-to-one
+          column: sous_groupe_context_id
         fiangonana_context:
           target: Fiangonana
           cardinality: many-to-one
+          column: fiangonana_context_id
         association_context:
           target: Association
           cardinality: many-to-one
+          column: association_context_id
         membre:
           target: Membre
           cardinality: many-to-one
+          column: membre_id
         groupe_context:
           target: Groupe
           cardinality: many-to-one
+          column: groupe_context_id
         role:
           target: Role
           cardinality: many-to-one
+          column: role_id
     SousGroupe:
       description: Sous-groupe spécialisé opérant au sein d'une association.
       storage:
@@ -676,6 +695,7 @@ model:
         association:
           target: Association
           cardinality: many-to-one
+          column: association_id
         role_assignments:
           target: RoleAssignment
           cardinality: one-to-many
@@ -704,6 +724,51 @@ model:
         evenements:
           target: Evenement
           cardinality: one-to-many
+    MembreAssociation:
+      description: Adhésions d'un membre à une association (table de jointure).
+      storage:
+        table: membre_association
+        id: membre_id
+        id_type: integer
+      relationships:
+        membre:
+          target: Membre
+          cardinality: many-to-one
+        association:
+          target: Association
+          cardinality: many-to-one
+    EvenementNote:
+      description: Notes associées à un événement (table de jointure).
+      storage:
+        table: evenement_note
+        id: evenement_id
+        id_type: integer
+      relationships:
+        evenement:
+          target: Evenement
+          cardinality: many-to-one
+        note:
+          target: Note
+          cardinality: many-to-one
+    Permission:
+      description: Permissions reliant un rôle à une fonctionnalité.
+      storage:
+        table: permission
+        id: id
+        id_type: integer
+      attributes:
+        action:
+          column: action
+          type: string
+      relationships:
+        role:
+          target: Role
+          cardinality: many-to-one
+          column: role_id
+        feature:
+          target: Feature
+          cardinality: many-to-one
+          column: feature_id
   business_rules:
   - id: BR-AUTO-001
     description: L'intégrité référentielle des clés étrangères doit être respectée

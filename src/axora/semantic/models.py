@@ -13,6 +13,7 @@ class RelationshipDefinition(BaseModel):
     target: str
     cardinality: Literal["one-to-one", "one-to-many", "many-to-one", "many-to-many"]
     through: str | None = None
+    column: str | None = None
 
 
 class StorageDefinition(BaseModel):

@@ -89,10 +89,15 @@ def build_dynamic_tables(semantic_service: SemanticModelService) -> dict[str, Ta
             if rel_def.cardinality in ("many-to-one", "one-to-one"):
                 target_entity_def = semantic_service.get_entity_details(rel_def.target)
                 if target_entity_def:
-                    fk_col_1 = f"{target_entity_def.storage.table}_id"
-                    fk_col_2 = f"{rel_name}_id"
                     fk_type = _column_type(target_entity_def.storage.id_type)
-                    for fk in (fk_col_1, fk_col_2):
+                    if rel_def.column:
+                        fk_columns = (rel_def.column,)
+                    else:
+                        fk_columns = (
+                            f"{target_entity_def.storage.table}_id",
+                            f"{rel_name}_id",
+                        )
+                    for fk in fk_columns:
                         if fk not in added_cols:
                             columns.append(Column(fk, fk_type, nullable=True, quote=True))
                             added_cols.add(fk)

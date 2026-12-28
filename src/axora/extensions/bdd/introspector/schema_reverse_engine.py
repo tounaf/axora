@@ -122,6 +122,7 @@ class SchemaReverseEngine:
                     relationships[rel_name] = {
                         "target": target_entity,
                         "cardinality": "many-to-one",
+                        "column": fk.constrained_column,
                     }
 
             synonyms = list(self.SYNONYM_DICTIONARY.get(tbl_name, [tbl_name.lower()]))
