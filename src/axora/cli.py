@@ -167,10 +167,7 @@ def run_mysql_install(args: argparse.Namespace) -> None:
         print(f"- API Axora : {result.api_url}")
         if result.reused_database:
             print("- Base déjà importée : dump non réexécuté, services Compose réutilisés.")
-        print(
-            "Aucune clé LLM n'a été configurée par cette étape. "
-            "Axora reste en mode démo tant qu'un fournisseur et son token ne sont pas fournis."
-        )
+        _configure_mysql_llm(args, result)
     except MysqlInstallError as exc:
         publish_progress(
             _display_progress,
@@ -299,6 +296,79 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
     if result.reused_installation:
         print("- Installation existante réutilisée : configuration et volumes conservés.")
     _configure_llm(args, result)
+
+
+def _configure_mysql_llm(args: argparse.Namespace, result) -> None:
+    import getpass
+    import os
+
+    from axora.setup.llm_setup import (
+        get_provider_spec,
+        test_provider_connectivity,
+    )
+    from axora.setup.mysql_install import MysqlInstallError, configure_mysql_llm
+
+    provider = getattr(args, "llm_provider", None)
+    if provider is None:
+        provider = "mock" if args.yes else _choose_llm_provider()
+
+    try:
+        spec = get_provider_spec(provider)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    api_key = os.environ.get("AXORA_LLM_API_KEY", "")
+    if spec.key_required and not api_key and not args.yes:
+        try:
+            api_key = getpass.getpass(
+                f"Clé API {spec.label} (saisie masquée, jamais affichée ni journalisée) : "
+            ).strip()
+        except EOFError:
+            api_key = ""
+    model = getattr(args, "llm_model", None) or spec.default_model
+
+    if spec.key_required and not api_key:
+        print(
+            "- Fournisseur LLM : aucune clé fournie ; mode démo (mock) conservé. "
+            "Relancez avec AXORA_LLM_API_KEY ou une saisie interactive."
+        )
+        return
+
+    base_url = getattr(args, "llm_base_url", None)
+    if spec.name != "mock":
+        ok, detail = test_provider_connectivity(
+            spec, api_key=api_key or None, base_url=base_url
+        )
+        if not ok:
+            print(
+                f"- Fournisseur LLM : connectivité impossible ({detail}). "
+                "Mode démo (mock) conservé ; vérifiez la clé et le réseau puis relancez."
+            )
+            return
+
+    try:
+        provider_name, chosen_model = configure_mysql_llm(
+            state_dir=result.state_path.parent,
+            provider=spec.name,
+            model=model,
+            api_key=api_key or None,
+            base_url=base_url,
+            startup_timeout=getattr(args, "startup_timeout", 180),
+            progress_callback=_display_progress,
+        )
+    except MysqlInstallError as exc:
+        raise SystemExit(f"Échec configuration LLM : {exc}") from exc
+
+    if provider_name == "mock":
+        print(
+            "- Fournisseur LLM : mock (mode démo). Aucune clé externe n'a été "
+            "configurée ; relancez avec --llm-provider pour activer un modèle réel."
+        )
+    else:
+        print(
+            f"- Fournisseur LLM : {provider_name} (modèle : {chosen_model}) — "
+            "connectivité vérifiée, API MySQL redémarrée."
+        )
 
 
 def _choose_llm_provider() -> str:
@@ -540,6 +610,9 @@ def main():
     parser_install.add_argument("--plan", action="store_true", help="Validate prerequisites and show the plan without changes")
     parser_install.add_argument("--yes", action="store_true", help="Confirm Docker startup and SQL import without prompting")
     parser_install.add_argument("--overwrite", action="store_true", help="Allow replacing an existing manifest file")
+    parser_install.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "ollama"], help="Fournisseur LLM à configurer après l'installation")
+    parser_install.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
+    parser_install.add_argument("--llm-base-url", help="URL de base du fournisseur LLM (ex. Ollama joint depuis Docker : http://172.22.0.1:11434/v1)")
 
     parser_install_env = subparsers.add_parser(
         "install",

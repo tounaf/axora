@@ -11,6 +11,7 @@ from axora.setup.mysql_install import (
     MysqlInstallError,
     build_mysql_install_plan,
     check_docker,
+    configure_mysql_llm,
     install_mysql_from_dump,
 )
 from axora.data.dynamic_models import build_dynamic_tables, get_dynamic_table
@@ -333,6 +334,76 @@ def test_install_mysql_reuses_compose_database_without_reimporting(tmp_path, mon
         for command, _ in second_calls
     )
     assert any("api-mysql" in command for command, _ in second_calls)
+
+
+def test_configure_mysql_llm_persists_env_and_recreates_api(tmp_path, monkeypatch):
+    source = _sql_dump(tmp_path / "customers.sql")
+    state_dir = tmp_path / "state"
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if command[1:3] == ["info", "--format"]:
+            stdout = b"27.2.0"
+        elif command[1:3] == ["compose", "version"]:
+            stdout = b"2.30.0"
+        else:
+            stdout = b""
+        return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    plan = build_mysql_install_plan(
+        source,
+        database_name="customers",
+        manifest_path=tmp_path / "customer-model.yaml",
+    )
+    install_mysql_from_dump(plan, state_dir=state_dir, startup_timeout=5)
+
+    provider, model = configure_mysql_llm(
+        state_dir=state_dir,
+        provider="ollama",
+        model="llama3:latest",
+        base_url="http://172.22.0.1:11434/v1",
+        startup_timeout=5,
+    )
+
+    assert provider == "ollama"
+    assert model == "llama3:latest"
+
+    env_text = (state_dir / "mysql-compose.env").read_text(encoding="utf-8")
+    assert "LLM_PROVIDER=ollama" in env_text
+    assert "OLLAMA_BASE_URL=http://172.22.0.1:11434/v1" in env_text
+    assert "OLLAMA_MODEL=llama3:latest" in env_text
+
+    state = json.loads((state_dir / "mysql-compose.json").read_text(encoding="utf-8"))
+    assert state["llm_provider"] == "ollama"
+    assert state["llm_env"]["OLLAMA_BASE_URL"] == "http://172.22.0.1:11434/v1"
+
+    assert any(
+        "api-mysql" in command and "up" in command for command in commands[-3:]
+    )
+
+    # Une réinstallation ultérieure conserve les variables LLM dans l'env régénéré.
+    install_mysql_from_dump(
+        build_mysql_install_plan(
+            source,
+            database_name="customers",
+            manifest_path=tmp_path / "customer-model.yaml",
+            overwrite=True,
+        ),
+        state_dir=state_dir,
+        startup_timeout=5,
+        overwrite=True,
+    )
+    env_text = (state_dir / "mysql-compose.env").read_text(encoding="utf-8")
+    assert "LLM_PROVIDER=ollama" in env_text
+    assert "OLLAMA_BASE_URL=http://172.22.0.1:11434/v1" in env_text
+
+
+def test_configure_mysql_llm_requires_existing_install(tmp_path):
+    with pytest.raises(MysqlInstallError, match="install-mysql"):
+        configure_mysql_llm(state_dir=tmp_path / "missing", provider="mock")
 
 
 def test_install_mysql_refuses_unmanaged_compose_volume(tmp_path, monkeypatch):

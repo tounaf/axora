@@ -126,6 +126,7 @@ def env_updates_for_provider(
     *,
     api_key: str | None = None,
     model: str | None = None,
+    base_url: str | None = None,
 ) -> dict[str, str]:
     """Build the env-file updates needed to activate a provider."""
     updates = {"LLM_PROVIDER": spec.name}
@@ -144,7 +145,7 @@ def env_updates_for_provider(
     else:
         updates["LLM_MODEL"] = chosen_model
     if spec.base_url_env_key:
-        updates[spec.base_url_env_key] = spec.default_base_url
+        updates[spec.base_url_env_key] = base_url or spec.default_base_url
     return updates
 
 

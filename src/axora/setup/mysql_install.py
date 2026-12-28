@@ -323,6 +323,9 @@ def _write_compose_env(
         "AXORA_API_ENV_FILE": str(env_path.resolve()),
         "AXORA_SEMANTIC_MODEL_HOST_PATH": str(plan.manifest_path),
     }
+    llm_env = state.get("llm_env")
+    if isinstance(llm_env, dict):
+        values.update({str(k): str(v) for k, v in llm_env.items()})
     _write_private_file(
         env_path,
         "".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items()),
@@ -634,6 +637,91 @@ def _install_mysql_from_dump(
         api_url=f"http://127.0.0.1:{api_port}",
         reused_database=reused_database,
     )
+
+
+def configure_mysql_llm(
+    *,
+    state_dir: str | Path | None = None,
+    provider: str = "mock",
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    startup_timeout: int = DEFAULT_STARTUP_TIMEOUT,
+    progress_callback: ProgressCallback | None = None,
+) -> tuple[str, str | None]:
+    """Configure the LLM provider for an existing MySQL-backed Axora install.
+
+    Persists the non-secret choice in the install state, writes the provider
+    variables (including the key) into the private compose env file, and
+    recreates api-mysql so the new configuration takes effect.
+    """
+    from axora.setup.llm_setup import (
+        env_updates_for_provider,
+        get_provider_spec,
+        upsert_env_values,
+    )
+
+    install_state_dir = Path(
+        state_dir or Path.home() / ".config" / "axora" / "installations"
+    ).expanduser().resolve()
+    state_path = install_state_dir / "mysql-compose.json"
+    env_path = install_state_dir / "mysql-compose.env"
+    if not state_path.is_file() or not env_path.is_file():
+        raise MysqlInstallError(
+            f"Installation MySQL introuvable dans {install_state_dir}. "
+            "Lancez d'abord install-mysql."
+        )
+
+    try:
+        peek = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise MysqlInstallError(f"État d'installation illisible : {state_path}") from exc
+    host_port = peek.get("host_port") if isinstance(peek, dict) else None
+    if not isinstance(host_port, int):
+        raise MysqlInstallError(f"État d'installation incomplet : {state_path}")
+
+    state = _load_state(state_path, host_port)
+    if state.get("database_engine") != "mysql":
+        raise MysqlInstallError(
+            "Cette installation n'utilise pas le moteur MySQL ; "
+            "la configuration LLM dédiée n'est pas applicable."
+        )
+
+    spec = get_provider_spec(provider)
+    chosen_model = model or spec.default_model or None
+    updates = env_updates_for_provider(
+        spec, api_key=api_key, model=chosen_model, base_url=base_url
+    )
+
+    state["llm_env"] = updates
+    state["llm_provider"] = spec.name
+    state["llm_model"] = chosen_model
+    upsert_env_values(env_path, updates)
+    _write_private_file(
+        state_path,
+        json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+    )
+
+    root = _project_root()
+    compose = _compose_command(env_path)
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Recréation de l'API MySQL avec la configuration LLM…",
+    )
+    _run_compose(
+        [*compose, "up", "--detach", "--wait", "--wait-timeout", str(startup_timeout), "api-mysql"],
+        cwd=root,
+        timeout=startup_timeout + 60,
+    )
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message="API MySQL redémarrée avec le fournisseur LLM configuré.",
+    )
+    return spec.name, chosen_model
 
 
 def install_mysql_from_dump(
