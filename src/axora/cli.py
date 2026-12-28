@@ -252,6 +252,17 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
             print("Installation annulée ; aucune ressource n'a été créée.")
             return
 
+    def _approve_existing_schema(diff_text: str) -> bool:
+        print("La base PostgreSQL contient déjà des tables. Diff prévu :")
+        print(diff_text)
+        try:
+            answer = input(
+                "Appliquer ces modifications sur la base existante ? [oui/Non] "
+            ).strip().lower()
+        except EOFError:
+            return False
+        return answer in ("oui", "o", "yes", "y")
+
     try:
         result = install_demo(
             api_port=args.api_port,
@@ -262,6 +273,8 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
             startup_timeout=args.startup_timeout,
             readiness_timeout=args.readiness_timeout,
             state_dir=args.state_dir,
+            seed=getattr(args, "seed", False),
+            approve_existing_schema=_approve_existing_schema,
             progress_callback=_display_progress,
         )
     except DemoInstallError as exc:
@@ -463,6 +476,7 @@ def main():
     parser_install_env.add_argument("--readiness-timeout", type=int, default=120, help="Délai d'attente de /health/ready en secondes")
     parser_install_env.add_argument("--state-dir", help="Dossier de configuration et d'état local protégé")
     parser_install_env.add_argument("--yes", action="store_true", help="Confirmer le démarrage sans invite interactive")
+    parser_install_env.add_argument("--seed", action="store_true", help="Charger les données de démonstration (base neuve uniquement)")
 
     # Chat subcommand
     parser_chat = subparsers.add_parser("chat", help="Start conversational agent CLI")

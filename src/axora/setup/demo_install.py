@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import shlex
@@ -7,9 +8,12 @@ import socket
 import stat
 import subprocess
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
+from axora.config import settings
 from axora.progress import ProgressCallback, publish_progress
 from axora.setup.private_files import (
     PrivateFileError,
@@ -22,6 +26,7 @@ DEFAULT_READINESS_TIMEOUT = 120
 COMPOSE_PROJECT_NAME = "axora"
 STATE_FILE_NAME = "demo-install.json"
 ENV_FILE_NAME = "demo.env"
+SCHEMA_STEP = "schema_applied"
 
 
 class DemoInstallError(RuntimeError):
@@ -230,6 +235,105 @@ def _wait_api_ready(api_url: str, timeout: int) -> None:
     )
 
 
+def _semantic_manifest_path(root: Path) -> Path:
+    manifest = Path(settings.SEMANTIC_MODEL_PATH)
+    if not manifest.is_absolute():
+        manifest = root / manifest
+    if not manifest.is_file():
+        raise DemoInstallError(
+            f"Manifeste sémantique introuvable : {manifest}. "
+            "Vérifiez SEMANTIC_MODEL_PATH."
+        )
+    return manifest
+
+
+def _database_url(env_values: dict[str, str], postgres_port: int) -> str:
+    user = quote(env_values.get("POSTGRES_USER", "axora"), safe="")
+    password = quote(env_values.get("POSTGRES_PASSWORD", ""), safe="")
+    dbname = quote(env_values.get("POSTGRES_DB", "axora"), safe="")
+    return (
+        f"postgresql+psycopg://{user}:{password}"
+        f"@127.0.0.1:{postgres_port}/{dbname}"
+    )
+
+
+async def _inspect_schema(db_url: str, manifest_path: Path):
+    """Return (expected_tables, existing_tables) where each maps table -> column names."""
+    from sqlalchemy import inspect
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from axora.data.dynamic_models import build_dynamic_tables
+    from axora.semantic.service import SemanticModelService
+
+    semantic_service = SemanticModelService.from_yaml(manifest_path)
+    expected = {
+        table.name: [column.name for column in table.columns]
+        for table in build_dynamic_tables(semantic_service).values()
+    }
+
+    engine = create_async_engine(db_url)
+    try:
+        async with engine.connect() as conn:
+            def sync_inspect(connection):
+                inspector = inspect(connection)
+                return {
+                    name: [col["name"] for col in inspector.get_columns(name)]
+                    for name in inspector.get_table_names()
+                }
+
+            existing = await conn.run_sync(sync_inspect)
+    finally:
+        await engine.dispose()
+    return expected, existing
+
+
+def _schema_diff_text(
+    expected: dict[str, list[str]], existing: dict[str, list[str]]
+) -> str:
+    lines = []
+    for table, columns in sorted(expected.items()):
+        if table not in existing:
+            lines.append(f"  - table manquante : {table} ({len(columns)} colonnes)")
+            continue
+        missing = [col for col in columns if col not in existing[table]]
+        for col in missing:
+            lines.append(f"  - colonne manquante : {table}.{col}")
+    return "\n".join(lines) if lines else "  (aucune différence)"
+
+
+async def _apply_schema(db_url: str, manifest_path: Path, *, seed: bool) -> dict[str, list[str]]:
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from axora.data.dynamic_models import build_dynamic_tables  # noqa: F401 - registers tables
+    from axora.data.migrations import DynamicSchemaMigrator
+    from axora.semantic.service import SemanticModelService
+
+    semantic_service = SemanticModelService.from_yaml(manifest_path)
+    engine = create_async_engine(db_url)
+    try:
+        migrator = DynamicSchemaMigrator(semantic_service, db_engine=engine)
+        actions = await migrator.run_migrations()
+        if seed:
+            from axora.data.seed import seed_database
+
+            async with AsyncSession(engine) as session:
+                await seed_database(session=session)
+        return actions
+    finally:
+        await engine.dispose()
+
+
+def _record_state_error(state_path: Path, state: dict[str, object], step: str, exc: Exception) -> None:
+    state["last_error"] = {
+        "step": step,
+        "message": str(exc)[:500],
+    }
+    try:
+        _save_state(state_path, state)
+    except DemoInstallError:
+        pass
+
+
 def install_demo(
     *,
     api_port: int = 8000,
@@ -238,6 +342,8 @@ def install_demo(
     startup_timeout: int = DEFAULT_STARTUP_TIMEOUT,
     readiness_timeout: int = DEFAULT_READINESS_TIMEOUT,
     state_dir: str | Path | None = None,
+    seed: bool = False,
+    approve_existing_schema: Callable[[str], bool] | None = None,
     progress_callback: ProgressCallback | None = None,
 ) -> DemoInstallResult:
     """Execute the demo-profile install plan. Idempotent; never deletes resources."""
@@ -340,7 +446,103 @@ def install_demo(
     )
 
     steps = state.setdefault("completed_steps", [])
-    if isinstance(steps, list) and "demo_services_ready" not in steps:
+    if not isinstance(steps, list):
+        steps = []
+        state["completed_steps"] = steps
+
+    manifest_path = _semantic_manifest_path(root)
+    db_url = _database_url(env_values, effective_pg_port)
+
+    if SCHEMA_STEP not in steps:
+        publish_progress(
+            progress_callback,
+            phase="installation",
+            status="started",
+            message="Vérification du schéma par rapport au manifeste sémantique…",
+        )
+        try:
+            expected, existing = asyncio.run(_inspect_schema(db_url, manifest_path))
+            database_is_new = not existing
+            diff = _schema_diff_text(expected, existing)
+
+            needs_migration = any(
+                table not in existing
+                or any(col not in existing[table] for col in columns)
+                for table, columns in expected.items()
+            )
+
+            if needs_migration:
+                if database_is_new:
+                    publish_progress(
+                        progress_callback,
+                        phase="installation",
+                        status="started",
+                        message="Application du manifeste sur la base neuve…",
+                    )
+                else:
+                    if approve_existing_schema is None:
+                        raise DemoInstallError(
+                            "La base PostgreSQL contient déjà des tables. "
+                            "Diff détecté :\n" + diff + "\n"
+                            "Aucune modification n'a été faite. Relancez en mode "
+                            "interactif pour approuver explicitement la migration."
+                        )
+                    approved = approve_existing_schema(diff)
+                    if not approved:
+                        raise DemoInstallError(
+                            "Migration de la base existante refusée. "
+                            "Aucune donnée n'a été modifiée."
+                        )
+                    publish_progress(
+                        progress_callback,
+                        phase="installation",
+                        status="started",
+                        message="Application du manifeste sur la base existante (approuvée)…",
+                    )
+                asyncio.run(_apply_schema(db_url, manifest_path, seed=seed and database_is_new))
+            elif seed and database_is_new and "seed_applied" not in steps:
+                publish_progress(
+                    progress_callback,
+                    phase="installation",
+                    status="started",
+                    message="Chargement des données de démonstration…",
+                )
+                asyncio.run(_apply_schema(db_url, manifest_path, seed=True))
+                steps.append("seed_applied")
+
+            expected_after, existing_after = asyncio.run(
+                _inspect_schema(db_url, manifest_path)
+            )
+            missing = [
+                table
+                for table, columns in expected_after.items()
+                if table not in existing_after
+                or any(col not in existing_after[table] for col in columns)
+            ]
+            if missing:
+                raise DemoInstallError(
+                    f"Le schéma reste incomplet après migration : {', '.join(missing)}."
+                )
+        except DemoInstallError as exc:
+            _record_state_error(state_path, state, "schema", exc)
+            raise
+        except Exception as exc:
+            wrapped = DemoInstallError(
+                f"La préparation du schéma a échoué : {exc}"
+            )
+            _record_state_error(state_path, state, "schema", wrapped)
+            raise wrapped from exc
+
+        steps.append(SCHEMA_STEP)
+        state["schema_manifest"] = str(manifest_path)
+        publish_progress(
+            progress_callback,
+            phase="installation",
+            status="completed",
+            message="Schéma vérifié et à jour.",
+        )
+
+    if "demo_services_ready" not in steps:
         steps.append("demo_services_ready")
     state.update(
         {

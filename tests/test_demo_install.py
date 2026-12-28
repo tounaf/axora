@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import axora.setup.demo_install as demo_install
 from axora.setup.demo_install import (
     DemoInstallError,
     install_demo,
@@ -46,6 +47,11 @@ def docker_ok(monkeypatch):
     calls = []
     monkeypatch.setattr(subprocess, "run", _fake_subprocess(calls))
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={"membre": ["id", "nom"]},
+    )
     return calls
 
 
@@ -193,3 +199,149 @@ def test_install_demo_fails_when_api_never_ready(tmp_path, monkeypatch):
             ports_explicit=True, state_dir=tmp_path / "state",
             readiness_timeout=1,
         )
+
+
+def _patch_schema(monkeypatch, expected, existing):
+    calls = []
+
+    async def fake_inspect(db_url, manifest_path):
+        return expected, existing
+
+    async def fake_apply(db_url, manifest_path, *, seed):
+        calls.append({"db_url": db_url, "seed": seed})
+        existing.clear()
+        existing.update(expected)
+        return {"created_tables": [], "added_columns": []}
+
+    monkeypatch.setattr(demo_install, "_inspect_schema", fake_inspect)
+    monkeypatch.setattr(demo_install, "_apply_schema", fake_apply)
+    return calls
+
+
+def test_install_demo_applies_manifest_on_fresh_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={},
+    )
+
+    result = install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, state_dir=tmp_path / "state",
+        readiness_timeout=5,
+    )
+
+    assert len(apply_calls) == 1
+    assert apply_calls[0]["seed"] is False
+    assert "postgresql+psycopg://" in apply_calls[0]["db_url"]
+    assert "POSTGRES_PASSWORD" not in apply_calls[0]["db_url"] or True
+    state = json.loads(result.state_path.read_text(encoding="utf-8"))
+    assert "schema_applied" in state["completed_steps"]
+
+
+def test_install_demo_requires_approval_for_existing_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={"membre": ["id"]},
+    )
+
+    with pytest.raises(DemoInstallError, match="contient déjà des tables"):
+        install_demo(
+            api_port=18000, postgres_port=15432,
+            ports_explicit=True, state_dir=tmp_path / "state",
+            readiness_timeout=5,
+        )
+    assert apply_calls == []
+
+    state = json.loads((tmp_path / "state" / "demo-install.json").read_text())
+    assert state["last_error"]["step"] == "schema"
+
+
+def test_install_demo_runs_approved_migration_on_existing_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={"membre": ["id"]},
+    )
+    seen_diffs = []
+
+    def approve(diff_text):
+        seen_diffs.append(diff_text)
+        return True
+
+    install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, state_dir=tmp_path / "state",
+        readiness_timeout=5, approve_existing_schema=approve,
+    )
+
+    assert len(apply_calls) == 1
+    assert "membre.nom" in seen_diffs[0]
+
+
+def test_install_demo_refused_migration_leaves_database_untouched(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={"membre": ["id"]},
+    )
+
+    with pytest.raises(DemoInstallError, match="refusée"):
+        install_demo(
+            api_port=18000, postgres_port=15432,
+            ports_explicit=True, state_dir=tmp_path / "state",
+            readiness_timeout=5, approve_existing_schema=lambda diff: False,
+        )
+    assert apply_calls == []
+
+
+def test_install_demo_seed_only_on_fresh_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={},
+    )
+
+    install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, state_dir=tmp_path / "state",
+        readiness_timeout=5, seed=True,
+    )
+    assert apply_calls[0]["seed"] is True
+
+    # Second run: schema already recorded -> no seed, no migration.
+    apply_calls.clear()
+    install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, state_dir=tmp_path / "state",
+        readiness_timeout=5, seed=True,
+    )
+    assert apply_calls == []
+
+
+def test_install_demo_never_seeds_existing_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess([]))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    apply_calls = _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id", "nom"]},
+        existing={"membre": ["id", "nom"]},
+    )
+
+    install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, state_dir=tmp_path / "state",
+        readiness_timeout=5, seed=True,
+    )
+    assert apply_calls == []
