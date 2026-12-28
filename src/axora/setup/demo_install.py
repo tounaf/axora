@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import shlex
 import socket
@@ -24,8 +25,7 @@ from axora.setup.private_files import (
 DEFAULT_STARTUP_TIMEOUT = 300
 DEFAULT_READINESS_TIMEOUT = 120
 COMPOSE_PROJECT_NAME = "axora"
-STATE_FILE_NAME = "demo-install.json"
-ENV_FILE_NAME = "demo.env"
+INSTANCE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 SCHEMA_STEP = "schema_applied"
 
 
@@ -115,6 +115,8 @@ def _ensure_env_file(
     api_port: int,
     postgres_port: int,
     ports_explicit: bool,
+    instance: str = COMPOSE_PROJECT_NAME,
+    instance_explicit: bool = False,
 ) -> tuple[dict[str, str], bool]:
     """Return (env values, created). Reuses an existing private env file unchanged."""
     if env_path.exists():
@@ -140,6 +142,12 @@ def _ensure_env_file(
                 f"Cette installation utilise déjà les ports API {stored_api} et "
                 f"PostgreSQL {stored_pg}. Relancez sans modifier les ports pour la réutiliser."
             )
+        stored_instance = values.get("AXORA_INSTANCE") or COMPOSE_PROJECT_NAME
+        if instance_explicit and instance != stored_instance:
+            raise DemoInstallError(
+                f"Cette installation utilise déjà l'instance « {stored_instance} ». "
+                "Relancez sans --instance pour la réutiliser."
+            )
         return values, False
 
     _validate_ports(api_port, postgres_port)
@@ -154,8 +162,15 @@ def _ensure_env_file(
             "Choisissez d'autres ports ou arrêtez le service concerné."
         )
 
+    if not INSTANCE_NAME_PATTERN.fullmatch(instance):
+        raise DemoInstallError(
+            "Nom d'instance invalide : utilisez 1 à 31 caractères "
+            "alphanumériques minuscules, '_' ou '-', en commençant par une lettre ou un chiffre."
+        )
+
     values = {
         "PROJECT_NAME": "Axora",
+        "AXORA_INSTANCE": instance,
         "API_V1_PREFIX": "/api/v1",
         "API_PORT": str(api_port),
         "POSTGRES_USER": "axora",
@@ -204,11 +219,11 @@ def _save_state(state_path: Path, state: dict[str, object]) -> None:
     )
 
 
-def _compose_command(env_path: Path, *args: str) -> list[str]:
+def _compose_command(env_path: Path, project_name: str, *args: str) -> list[str]:
     compose_path = _project_root() / "compose.yaml"
     return [
         "docker", "compose",
-        "--project-name", COMPOSE_PROJECT_NAME,
+        "--project-name", project_name,
         "--file", str(compose_path),
         "--env-file", str(env_path),
         *args,
@@ -342,6 +357,8 @@ def install_demo(
     startup_timeout: int = DEFAULT_STARTUP_TIMEOUT,
     readiness_timeout: int = DEFAULT_READINESS_TIMEOUT,
     state_dir: str | Path | None = None,
+    instance: str = COMPOSE_PROJECT_NAME,
+    instance_explicit: bool = False,
     seed: bool = False,
     approve_existing_schema: Callable[[str], bool] | None = None,
     progress_callback: ProgressCallback | None = None,
@@ -349,6 +366,11 @@ def install_demo(
     """Execute the demo-profile install plan. Idempotent; never deletes resources."""
     if startup_timeout <= 0 or readiness_timeout <= 0:
         raise DemoInstallError("Les délais d'attente doivent être positifs.")
+    if not INSTANCE_NAME_PATTERN.fullmatch(instance):
+        raise DemoInstallError(
+            "Nom d'instance invalide : utilisez 1 à 31 caractères "
+            "alphanumériques minuscules, '_' ou '-', en commençant par une lettre ou un chiffre."
+        )
 
     publish_progress(
         progress_callback,
@@ -371,8 +393,9 @@ def install_demo(
         ensure_private_dir(install_state_dir)
     except PrivateFileError as exc:
         raise DemoInstallError(str(exc)) from exc
-    env_path = install_state_dir / ENV_FILE_NAME
-    state_path = install_state_dir / STATE_FILE_NAME
+    suffix = "" if instance == COMPOSE_PROJECT_NAME else f"-{instance}"
+    env_path = install_state_dir / f"demo{suffix}.env"
+    state_path = install_state_dir / f"demo{suffix}-install.json"
     state = _load_state(state_path)
 
     publish_progress(
@@ -386,7 +409,10 @@ def install_demo(
         api_port=api_port,
         postgres_port=postgres_port,
         ports_explicit=ports_explicit,
+        instance=instance,
+        instance_explicit=instance_explicit,
     )
+    project_name = env_values.get("AXORA_INSTANCE") or COMPOSE_PROJECT_NAME
     effective_api_port = int(env_values["API_PORT"])
     effective_pg_port = int(env_values["POSTGRES_PORT"])
     api_url = f"http://127.0.0.1:{effective_api_port}"
@@ -407,7 +433,7 @@ def install_demo(
         status="started",
         message="Démarrage des services PostgreSQL et API Axora…",
     )
-    compose = _compose_command(env_path)
+    compose = _compose_command(env_path, project_name)
     config = _run_compose(
         [*compose, "config", "--quiet"],
         cwd=root,
@@ -547,6 +573,7 @@ def install_demo(
     state.update(
         {
             "profile": "demo",
+            "instance": project_name,
             "api_port": effective_api_port,
             "postgres_port": effective_pg_port,
             "env_file": str(env_path),
@@ -576,6 +603,7 @@ def restart_demo_services(
     env_path = Path(env_file).expanduser().resolve()
     values = _read_env_values(env_path)
     api_port = int(values.get("API_PORT", "8000"))
+    project_name = values.get("AXORA_INSTANCE") or COMPOSE_PROJECT_NAME
     api_url = f"http://127.0.0.1:{api_port}"
 
     publish_progress(
@@ -584,7 +612,7 @@ def restart_demo_services(
         status="started",
         message="Recréation des services avec la nouvelle configuration…",
     )
-    compose = _compose_command(env_path)
+    compose = _compose_command(env_path, project_name)
     _run_compose(
         [
             *compose,

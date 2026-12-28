@@ -345,3 +345,67 @@ def test_install_demo_never_seeds_existing_database(tmp_path, monkeypatch):
         readiness_timeout=5, seed=True,
     )
     assert apply_calls == []
+
+
+def test_install_demo_parallel_instance_uses_dedicated_files_and_project(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(subprocess, "run", _fake_subprocess(calls))
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _FakeResponse())
+    _patch_schema(
+        monkeypatch,
+        expected={"membre": ["id"]},
+        existing={"membre": ["id"]},
+    )
+    state_dir = tmp_path / "state"
+
+    result = install_demo(
+        api_port=18010, postgres_port=15440,
+        ports_explicit=True, instance="axora_test",
+        instance_explicit=True, state_dir=state_dir, readiness_timeout=5,
+    )
+
+    env_file = state_dir / "demo-axora_test.env"
+    assert env_file.is_file()
+    assert "AXORA_INSTANCE=axora_test" in env_file.read_text(encoding="utf-8")
+    assert (state_dir / "demo-axora_test-install.json").is_file()
+
+    up = next(
+        command for command, _ in calls
+        if "up" in command and "--detach" in command
+    )
+    assert up[up.index("--project-name") + 1] == "axora_test"
+    assert up[up.index("--env-file") + 1] == str(env_file)
+    state = json.loads((state_dir / "demo-axora_test-install.json").read_text())
+    assert state["instance"] == "axora_test"
+    assert result.api_url == "http://127.0.0.1:18010"
+
+
+def test_install_demo_rejects_invalid_instance_name(tmp_path, docker_ok):
+    with pytest.raises(DemoInstallError, match="Nom d'instance invalide"):
+        install_demo(
+            api_port=18000, postgres_port=15432,
+            ports_explicit=True, instance="Bad Name!",
+            instance_explicit=True, state_dir=tmp_path / "state",
+            readiness_timeout=5,
+        )
+
+
+def test_install_demo_instances_have_independent_state(tmp_path, docker_ok):
+    state_dir = tmp_path / "state"
+    install_demo(
+        api_port=18000, postgres_port=15432,
+        ports_explicit=True, instance="axora_one",
+        instance_explicit=True, state_dir=state_dir, readiness_timeout=5,
+    )
+    install_demo(
+        api_port=18010, postgres_port=15440,
+        ports_explicit=True, instance="axora_two",
+        instance_explicit=True, state_dir=state_dir, readiness_timeout=5,
+    )
+
+    assert (state_dir / "demo-axora_one-install.json").is_file()
+    assert (state_dir / "demo-axora_two-install.json").is_file()
+    state_one = json.loads((state_dir / "demo-axora_one-install.json").read_text())
+    state_two = json.loads((state_dir / "demo-axora_two-install.json").read_text())
+    assert state_one["instance"] == "axora_one"
+    assert state_two["instance"] == "axora_two"

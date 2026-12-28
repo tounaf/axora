@@ -273,6 +273,8 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
             startup_timeout=args.startup_timeout,
             readiness_timeout=args.readiness_timeout,
             state_dir=args.state_dir,
+            instance=getattr(args, "instance", "axora"),
+            instance_explicit=getattr(args, "instance", "axora") != "axora",
             seed=getattr(args, "seed", False),
             approve_existing_schema=_approve_existing_schema,
             progress_callback=_display_progress,
@@ -573,6 +575,7 @@ def main():
     parser_install_env.add_argument("--seed", action="store_true", help="Charger les données de démonstration (base neuve uniquement)")
     parser_install_env.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "ollama"], help="Fournisseur LLM à configurer après l'installation")
     parser_install_env.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
+    parser_install_env.add_argument("--instance", default="axora", help="Nom d'instance Compose pour une installation parallèle (défaut : axora)")
 
     # Chat subcommand
     parser_chat = subparsers.add_parser("chat", help="Start conversational agent CLI")

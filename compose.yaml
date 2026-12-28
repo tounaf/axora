@@ -4,7 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: axora_api
+    container_name: ${AXORA_INSTANCE:-axora}_api
     restart: unless-stopped
     env_file:
       - ${AXORA_API_ENV_FILE:-.env}
@@ -29,7 +29,7 @@ services:
 
   db:
     image: postgres:17-alpine
-    container_name: axora_db
+    container_name: ${AXORA_INSTANCE:-axora}_db
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -47,7 +47,7 @@ services:
       start_period: 10s
   pgadmin:
     image: dpage/pgadmin4:latest
-    container_name: pgadmin_axora
+    container_name: pgadmin_${AXORA_INSTANCE:-axora}
     profiles: ["admin"]
     restart: unless-stopped
     environment:
@@ -64,7 +64,7 @@ services:
 
   mysql:
     image: mysql:8.4
-    container_name: axora_mysql
+    container_name: ${AXORA_INSTANCE:-axora}_mysql
     profiles: ["mysql", "mysql-agent"]
     restart: unless-stopped
     environment:
@@ -89,7 +89,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: axora_api_mysql
+    container_name: ${AXORA_INSTANCE:-axora}_api_mysql
     profiles: ["mysql-agent"]
     restart: unless-stopped
     env_file:
