@@ -87,7 +87,12 @@ async def run_agent_loop(
         "inline `data` for charts or metric cards that transform the numbers.\n"
         "- In `final_answer` content, write for a non-technical business user: use the métier "
         "terms defined by the semantic model (entity descriptions and synonyms), and never expose "
-        "technical entity names, table or column names, or JSON/SQL artifacts."
+        "technical entity names, table or column names, or JSON/SQL artifacts.\n"
+        "- Verify plausibility before answering: if an aggregation returns a single group, group "
+        "counts that cannot sum to the entity total, or the underlying data looks degenerate "
+        "(e.g. every record shares the same value on a dimension), say so honestly in "
+        "`final_answer` instead of presenting the numbers as straightforward fact. Never invent "
+        "totals — compute them from the observations, not by mental arithmetic over partial data."
     )
 
     for iteration in range(1, limit + 1):

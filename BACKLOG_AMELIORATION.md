@@ -200,17 +200,25 @@ hasard. Un agent "intelligent" signale les anomalies.
 
 ### Tâches
 
-- [ ] T6.1 — Backend (`api/routes.py` ou post-traitement) : si une vue/
-      réponse agrège sur une dimension dont un seul groupe est retourné
-      alors que l'entité sous-jacente a N>1 valeurs distinctes → note
-      "données peu diversifiées" (nécessite un count distinct, ou plus
-      simple : laisser le LLM le faire via un guideline).
-- [ ] T6.2 — Option simple : guideline prompt "si un agrégat retourne un
-      seul groupe ou des valeurs aberrantes (total > attendu), le signaler
-      honnêtement dans final_answer".
-- [ ] T6.3 — Vérification des chiffres : si `final_answer` cite un nombre
-      absent des observations → warning log (pas de blocage).
-- [ ] T6.4 — Tests + test réel.
+- [x] T6.1 — Backend : check "données peu diversifiées" — version simple
+      retenue : guideline LLM (T6.2) plutôt que count distinct supplémentaire.
+- [x] T6.2 — Guideline prompt : "Verify plausibility before answering" —
+      groupe unique, counts incompatibles avec le total, données
+      dégénérées → le signaler honnêtement ; ne jamais inventer de totaux.
+- [x] T6.3 — `find_unverified_numbers()` dans `runtime.py` : extrait les
+      nombres du `final_answer` (formats FR/US gérés), les compare aux
+      observations + message user + historique (tolérance 1%) ; absent →
+      `logger.warning("[AX-06] …")`, non bloquant.
+- [x] T6.4 — Tests `test_response_verification.py` (5 tests) + test réel
+      :8011 — "commandes par canal" → 1491+1493+1516+1500 = 6000 exact,
+      aucun warning (chiffres tous tracés).
+
+### Note investigation (2026-12-28)
+
+Le "24000 commandes" observé sur :8011 n'est **pas** un bug du moteur :
+`group_by sales_channel + count` retourne 1516+1500+1493+1491 = 6000
+exact. L'agent a probablement fait 4 `count` non filtrés puis sommé.
+→ Confirme le besoin T6.3 (vérification) + T6.2 (guideline).
 
 ---
 
