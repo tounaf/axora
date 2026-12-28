@@ -1,0 +1,273 @@
+# Backlog d'amélioration Axora
+
+> Fichier de suivi actif. Chaque item est découpé en tâches avec un statut :
+> **[ ] à faire · [~] en cours · [x] terminé · [!] partiel**
+>
+> Règle : avant d'implémenter une tâche, passer son statut à **[~] en cours** ;
+> à la fin, **[x] terminé** ou **[!] partiel** (avec note de ce qui reste).
+> Mettre à jour ce fichier dans le même commit que le code.
+
+Contexte : améliorations identifiées lors des tests réels (base église MySQL,
+dump POS `ventes.sql` PostgreSQL, interface `/ui`). Objectif : un agent plus
+intelligent, plus fiable et plus économe en itérations, dans l'esprit d'un
+agent autonome type Devin.
+
+---
+
+## AX-01 — `render_view` déterministe (référence d'observation)
+
+**Problème** : `render_view` demande au LLM de recopier toutes les lignes dans
+`data`. Source d'hallucinations (observé : vue "Products" affichant 10 mauvais
+produits au lieu de l'agrégation), prompts énormes, tokens gaspillés.
+
+**Cible** : `query_data` retourne un `observation_id` ; `render_view` accepte
+`{"observation_id": "...", "view_type": "table"}` et le backend construit la
+vue depuis les données réelles. Fallback : comportement actuel (data inline)
+conservé pour compatibilité.
+
+### Tâches
+
+- [ ] T1.1 — `ToolResult`/observation : stocker les records bruts des
+      `query_data` réussis dans un cache par `conversation_id`
+      (TTL court, ex. 10 min). Fichier : `src/axora/tools/query_data.py`,
+      stockage probablement dans `AgentContext` ou un store par session.
+- [ ] T1.2 — `render_view` : nouveau param `observation_id` ; si présent,
+      récupérer les records du cache et les passer au `ViewRegistry`
+      (`data` = liste de records, + `entity`/`title` optionnels).
+      Fichier : `src/axora/tools/render_view.py`.
+- [ ] T1.3 — Schéma JSON de `render_view` : documenter `observation_id`
+      comme alternative à `data` ; ajuster la description de l'outil.
+- [ ] T1.4 — Prompt système (`agent/loop.py`) : consigne "utilise
+      `observation_id` de la query_data pertinente ; ne recopie jamais
+      les lignes à la main".
+- [ ] T1.5 — Injection du cache dans `render_view` : le tool a besoin
+      d'accès au store d'observations → vérifier comment les tools sont
+      instanciés (`tools/registry.py`, `main.py`) et passer le store.
+- [ ] T1.6 — Tests : `test_query_engine.py` ou nouveau
+      `test_render_view_observation.py` — query → render par id,
+      id invalide → erreur propre, fallback data inline toujours OK.
+- [ ] T1.7 — Test réel : relancer "top 5 produits" sur :8011 et vérifier
+      que la vue affiche exactement les lignes agrégées.
+
+---
+
+## AX-02 — Planification explicite dans la boucle agent
+
+**Problème** : l'agent enchaîne les outils sans stratégie visible ; boucles
+stériles (12 itérations sans conclusion), `discover_model` répété.
+
+**Cible** : avant les appels d'outils, le LLM peut émettre un plan structuré
+(2-5 étapes) ; la boucle l'affiche via SSE (`phase="plan"`) et l'utilise pour
+recadrer les itérations.
+
+### Tâches
+
+- [ ] T2.1 — Étendre le schéma `AgentDecision` (`agent/decisions.py` ou
+      équivalent) avec un type `plan` optionnel ou un champ `plan` dans
+      `call_tool`/`final_answer`. Décision de design : plan autonome vs
+      champ compagnon.
+- [ ] T2.2 — Boucle (`agent/loop.py`) : si décision = plan, publier
+      `ProgressEvent` phase `plan` avec les étapes, les ajouter au contexte
+      et continuer.
+- [ ] T2.3 — `ProgressEvent` (`progress.py`) : vérifier que `phase` accepte
+      `plan` ; ajuster le mapping frontend `index.html` (icône/liste).
+- [ ] T2.4 — Anti-boucle : marquer dans le contexte les `discover_model`
+      déjà faits (entités couvertes) et les injecter dans le prompt pour
+      éviter les re-explorations.
+- [ ] T2.5 — Prompt système : consigne "pour les questions multi-étapes,
+      émettre un plan d'abord".
+- [ ] T2.6 — Tests `test_agent_loop.py` : décision plan → événement SSE,
+      pas de régression sur final_answer/ask_user.
+- [ ] T2.7 — Test réel sur :8001 (église) et :8011 (POS).
+
+---
+
+## AX-03 — Sortie du repli silencieux sur Mock
+
+**Problème** : quand le provider distant échoue (429, timeout, 5xx), l'adaptateur
+bascule sur `MockLLMAdapter` **silencieusement** → réponses aberrantes
+indétectables (observé avec Groq/OpenRouter).
+
+**Cible** : la réponse porte un marqueur de dégradation, ou l'API renvoie une
+erreur explicite si aucune observation fiable n'existe.
+
+### Tâches
+
+- [ ] T3.1 — `llm/provider.py` : tracer un flag `degraded`/`fallback_used`
+      sur l'adaptateur quand le provider principal échoue et que Mock prend
+      le relais.
+- [ ] T3.2 — `agent/loop.py` : si fallback actif, préfixer/suffixer la
+      réponse finale d'un avertissement discret ("réponse approximative,
+      service IA dégradé") OU renvoyer une erreur si zéro observation
+      de tool réussie.
+- [ ] T3.3 — `api/routes.py` : propager le flag dans `ChatResponse`
+      (champ `degraded: bool` optionnel) pour que le frontend puisse
+      afficher un badge.
+- [ ] T3.4 — `index.html` + `ChatCanvas.tsx` : badge "mode dégradé" sur
+      les réponses concernées.
+- [ ] T3.5 — Tests : simuler un provider qui échoue → vérifier le flag et
+      le message.
+
+---
+
+## AX-04 — Fonctions de date dans les filtres
+
+**Problème** : "par mois", "en 2026", "ce trimestre" obligent le LLM à
+calculer des bornes `greater_than`/`less_than` — il se trompe souvent
+(bornes fausses, format invalide → crash avant le fix date).
+
+**Cible** : opérateur `during` ou fonctions de troncature
+(`year`, `month`, `quarter`) utilisables dans `path`/`operator`/`value`.
+
+### Tâches
+
+- [ ] T4.1 — `_apply_filter` (`data/query_engine.py`) : nouvel opérateur
+      `during` avec value `"2026"`, `"2026-03"`, `"2026-Q1"` → traduit en
+      range sur la colonne date via `extract`/plage.
+- [ ] T4.2 — Alternative envisagée : opérateur `equals` sur colonne date
+      avec value `"2026"` → interprété comme année. Trancher au moment
+      de l'implémentation selon la simplicité.
+- [ ] T4.3 — Schéma `query_data.py` : documenter `during` + exemples.
+- [ ] T4.4 — Prompt système : "pour les filtres de période, préférer
+      `during` à deux bornes manuelles".
+- [ ] T4.5 — Tests : filtres `during` sur `date_naissance`/`order_date`
+      (sqlite + idéalement PG réel).
+- [ ] T4.6 — Test réel : "ventes par mois en 2026" sur :8011.
+
+---
+
+## AX-05 — Mémoire de session et contexte conversationnel
+
+**Problème** : l'agent ré-explore (`discover_model` ×4), retente des filtres
+qui ont déjà retourné 0 résultat, et ne garde pas l'entité "courante" entre
+questions de suivi ("et ses cotisations ?").
+
+**Cible** : le contexte porte l'état exploré et les résultats vides pour
+éviter les répétitions ; les questions de suivi héritent de l'entité
+précédente.
+
+### Tâches
+
+- [ ] T5.1 — `agent/context.py` : indexer les observations par outil +
+      arguments clés ; exposer dans `build_prompt` un résumé
+      "déjà exploré / déjà vide".
+- [ ] T5.2 — Détection de question de suivi : si le message ne nomme pas
+      d'entité mais que la dernière réponse porte une `view.entity`,
+      injecter "contexte courant : <entité>" dans le prompt.
+- [ ] T5.3 — Cache `discover_model` par entité dans la session
+      (évite l'appel LLM/outil redondant — l'outil est déjà rapide,
+      l'enjeu est surtout le prompt).
+- [ ] T5.4 — Tests `test_agent_loop.py` : historique avec entité →
+      question courte résolue sans discover_model.
+- [ ] T5.5 — Test réel : suite de questions sur :8001.
+
+---
+
+## AX-06 — Auto-vérification et détection de données dégénérées
+
+**Problème** : Axora répond sans vérifier la plausibilité — le dump POS ne
+contient de ventes que pour 1 produit sur 80, et l'agent l'a découvert par
+hasard. Un agent "intelligent" signale les anomalies.
+
+**Cible** : checks de cohérence déterministes + signalement proactif.
+
+### Tâches
+
+- [ ] T6.1 — Backend (`api/routes.py` ou post-traitement) : si une vue/
+      réponse agrège sur une dimension dont un seul groupe est retourné
+      alors que l'entité sous-jacente a N>1 valeurs distinctes → note
+      "données peu diversifiées" (nécessite un count distinct, ou plus
+      simple : laisser le LLM le faire via un guideline).
+- [ ] T6.2 — Option simple : guideline prompt "si un agrégat retourne un
+      seul groupe ou des valeurs aberrantes (total > attendu), le signaler
+      honnêtement dans final_answer".
+- [ ] T6.3 — Vérification des chiffres : si `final_answer` cite un nombre
+      absent des observations → warning log (pas de blocage).
+- [ ] T6.4 — Tests + test réel.
+
+---
+
+## AX-07 — Choix du modèle LLM pour la boucle agent
+
+**Problème** : `gemini-3.5-flash-lite` est rapide mais faible en raisonnement
+agentique (ne conclut pas, filtres malformés, réutilise des observations).
+
+**Cible** : évaluer et configurer un modèle plus costaud pour la boucle,
+garder le lite pour les réponses simples si pertinent (routing par
+complexité = phase ultérieure).
+
+### Tâches
+
+- [ ] T7.1 — Benchmark : même jeu de ~10 questions (simples + complexes)
+      sur `flash-lite` vs `gemini-3.5-flash` vs un tiers (ex. Groq
+      `gpt-oss-20b` quand quota dispo) → mesurer itérations, exactitude,
+      temps.
+- [ ] T7.2 — Documenter les résultats dans ce fichier (section "Résultats").
+- [ ] T7.3 — Mettre à jour `.env.example` / docs avec la reco modèle
+      par type de charge.
+- [ ] T7.4 — (Plus tard) routing : classifier la demande → modèle lite
+      ou costaud.
+
+---
+
+## AX-08 — Jeu d'évaluation (evals) par domaine
+
+**Problème** : on teste à la main ; aucune régression mesurable.
+
+**Cible** : ~30 questions par domaine avec réponses attendues, exécutables
+en CI ou script local.
+
+### Tâches
+
+- [ ] T8.1 — Format du jeu d'eval : YAML/JSON (`question`, `attendu`
+      regex/champs, `domaine`) dans `evals/`.
+- [ ] T8.2 — Seed eval : 10 questions POS (ventes.sql) + 10 questions
+      église (manifest_test) couvrant lookup, agrégation, rôle, date.
+- [ ] T8.3 — Runner `python -m axora.evals` ou script pytest dédié
+      (marqué `eval`, hors CI rapide).
+- [ ] T8.4 — Exécuter une baseline et consigner les scores ici.
+
+---
+
+## AX-09 — Parcours d'installation PostgreSQL dédié
+
+**Problème** : `install-mysql` est MySQL-only ; pour `ventes.sql` on a dû
+faire introspect → import → uvicorn à la main. Un client POS ne peut pas
+suivre ce parcours.
+
+**Cible** : commande d'installation générique par dialecte ou
+`install-postgres` miroir de `install-mysql`.
+
+### Tâches
+
+- [ ] T9.1 — `cli.py` : commande `install-postgres` (ou `install --dialect`)
+      reprenant le flux mysql_install adapté (introspect dump SQL →
+      manifeste → import → config → lancement).
+- [ ] T9.2 — Réutiliser `extensions/bdd/introspector` + connector
+      PostgreSQL existant ; vérifier ce qui manque (auth, SSL, schéma).
+- [ ] T9.3 — `setup/` : nouveau module `postgres_install.py` calqué sur
+      `mysql_install.py`.
+- [ ] T9.4 — Test de bout en bout : `ventes.sql` → instance fonctionnelle
+      sans intervention manuelle.
+- [ ] T9.5 — Doc : section installation dans `docs/` (les docs ont été
+      déplacées — mettre à jour les liens).
+
+---
+
+## Ordre suggéré
+
+1. **AX-01** render_view déterministe — impact immédiat, purement backend.
+2. **AX-03** sortie du repli silencieux — petit, fiabilise tout le reste.
+3. **AX-02** planification — plus gros morceau, meilleur ressenti "agent".
+4. **AX-04** dates `during` — suite logique des filtres.
+5. **AX-05 / AX-06** mémoire & auto-vérification.
+6. **AX-07 / AX-08** modèle & evals — transverse, à planifier.
+7. **AX-09** install PostgreSQL — chantier produit à part.
+
+## Résultats / notes de session
+
+- 2026-… : bugs corrigés avant ce backlog — coercition types filtres
+  (`f8dc506`), agrégations group_by/measures/sort + fix `date.strptime`
+  + filtres malformés (`72373ea`), prompt render_view (commit à venir).
+- Donnée POS dégénérée constatée : 30000 lignes `sales_order_items`
+  pointent toutes `product_id=47` → "top 5" = 1 produit légitime.
