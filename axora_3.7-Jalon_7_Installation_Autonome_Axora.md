@@ -174,6 +174,8 @@ Résultats de cette tranche : **10 tests ciblés passent**, build de l'image ré
 
 **Critère de sortie :** un client peut lancer l'installation sur un poste prérequis, comprendre les demandes et démarrer une instance Axora neuve.
 
+**État du lot (implémenté) :** `axora install --demo` affiche le plan du profil démo, exige une confirmation interactive (ou `--yes`), puis exécute `src/axora/setup/demo_install.py` : vérification Docker/Compose, création de `~/.config/axora/installations/demo.env` (secrets aléatoires, permissions 0600, `LLM_PROVIDER=mock`), `docker compose up -d --wait db api` (aucun autre service, aucun volume supprimé), attente de `/health/ready` et écriture d'un état local sans secret (`demo-install.json`, 0600). L'exécution est idempotente : une configuration existante est réutilisée et un changement de ports est refusé. Les helpers de fichiers privés sont factorisés dans `src/axora/setup/private_files.py` (partagés avec `install-mysql`). Couvert par `tests/test_demo_install.py` (7 tests). Reste à faire : exécution réelle sur un poste neuf et validation du parcours par un client non technique.
+
 ### Lot 3 - Base de données, schéma et reprise
 
 - Attendre la disponibilité réelle de PostgreSQL via healthcheck et connexion applicative.

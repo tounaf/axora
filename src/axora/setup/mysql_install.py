@@ -14,6 +14,11 @@ from typing import BinaryIO
 from axora.progress import ProgressCallback, publish_progress
 
 from axora.extensions.bdd.introspector import SQLDumpParser, introspect_sql_file
+from axora.setup.private_files import (
+    PrivateFileError,
+    ensure_private_dir,
+    write_private_file,
+)
 
 DEFAULT_STARTUP_TIMEOUT = 180
 DEFAULT_IMPORT_TIMEOUT = 1800
@@ -236,35 +241,17 @@ def _compose_command(state_path: Path, *args: str) -> list[str]:
 
 
 def _ensure_private_state_dir(state_dir: Path) -> None:
-    existed = state_dir.exists()
     try:
-        state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        directory_mode = stat.S_IMODE(state_dir.stat().st_mode)
-    except OSError as exc:
-        raise MysqlInstallError(f"Impossible de créer le dossier de configuration : {state_dir}") from exc
-    if directory_mode & 0o077:
-        reason = "existant" if existed else "créé"
-        raise MysqlInstallError(
-            f"Le dossier de configuration {reason} n'est pas privé "
-            f"(permissions {directory_mode:04o}) : {state_dir}. "
-            "Restreignez ses permissions à l'utilisateur courant."
-        )
+        ensure_private_dir(state_dir)
+    except PrivateFileError as exc:
+        raise MysqlInstallError(str(exc)) from exc
 
 
 def _write_private_file(path: Path, content: str) -> None:
-    temporary_path = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
-        descriptor = os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            file.write(content)
-        os.replace(temporary_path, path)
-        os.chmod(path, 0o600)
-    except OSError as exc:
-        try:
-            temporary_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise MysqlInstallError(f"Impossible d'écrire le fichier privé : {path}") from exc
+        write_private_file(path, content)
+    except PrivateFileError as exc:
+        raise MysqlInstallError(str(exc)) from exc
 
 
 def _load_state(state_path: Path, host_port: int) -> dict[str, object]:

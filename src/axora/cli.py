@@ -183,7 +183,7 @@ def run_mysql_install(args: argparse.Namespace) -> None:
 
 
 def run_install(args: argparse.Namespace) -> None:
-    """Read-only environment inventory (--check) and install plan (--plan)."""
+    """Environment inventory, install plan and demo-profile bootstrapper."""
     from axora.extensions.environment.planner import build_install_plan
     from axora.extensions.environment.report import (
         build_environment_report,
@@ -205,6 +205,10 @@ def run_install(args: argparse.Namespace) -> None:
         message="Inventaire terminé.",
     )
 
+    if getattr(args, "demo", False):
+        _run_demo_install(args, report)
+        return
+
     if args.check:
         print(render_check_report(report))
         if not report.compatible:
@@ -213,6 +217,76 @@ def run_install(args: argparse.Namespace) -> None:
 
     plan = build_install_plan(report, mysql_profile=args.mysql)
     print(render_install_plan(plan))
+
+
+def _run_demo_install(args: argparse.Namespace, report) -> None:
+    from axora.extensions.environment.report import render_install_plan
+    from axora.setup.demo_install import DemoInstallError, install_demo
+    from axora.extensions.environment.planner import build_install_plan
+
+    if args.mysql:
+        raise SystemExit(
+            "--demo et --mysql sont mutuellement exclusifs : le profil démo "
+            "démarre uniquement PostgreSQL et l'API. Utilisez install-mysql "
+            "pour le profil MySQL."
+        )
+
+    plan = build_install_plan(report)
+    print(render_install_plan(plan))
+    if not report.compatible:
+        print("Installation interrompue : des prérequis sont bloqués (voir ci-dessus).")
+        raise SystemExit(1)
+
+    if not args.yes:
+        try:
+            answer = input(
+                "Confirmez-vous le démarrage des services Axora "
+                "(PostgreSQL et API) avec la configuration locale générée ? [oui/Non] "
+            ).strip().lower()
+        except EOFError as exc:
+            raise DemoInstallError(
+                "Confirmation interactive indisponible. Relancez avec --yes "
+                "uniquement si vous acceptez le plan affiché."
+            ) from exc
+        if answer not in ("oui", "o", "yes", "y"):
+            print("Installation annulée ; aucune ressource n'a été créée.")
+            return
+
+    try:
+        result = install_demo(
+            api_port=args.api_port,
+            postgres_port=args.postgres_port,
+            ports_explicit=(
+                args.api_port != 8000 or args.postgres_port != 5432
+            ),
+            startup_timeout=args.startup_timeout,
+            readiness_timeout=args.readiness_timeout,
+            state_dir=args.state_dir,
+            progress_callback=_display_progress,
+        )
+    except DemoInstallError as exc:
+        publish_progress(
+            _display_progress,
+            phase="installation",
+            event_type="error",
+            status="failed",
+            message="L'installation démo d'Axora a échoué.",
+        )
+        raise SystemExit(f"Échec installation Axora : {exc}") from exc
+
+    print("Installation Axora (profil démo) terminée.")
+    print(f"- API Axora      : {result.api_url}")
+    print(f"- Documentation  : {result.docs_url}")
+    print(f"- Table de bord  : {result.api_url}/ui")
+    print(f"- Configuration  : {result.env_file} (permissions 0600, non affichée)")
+    print(f"- État local     : {result.state_path} (aucun secret enregistré)")
+    if result.reused_installation:
+        print("- Installation existante réutilisée : configuration et volumes conservés.")
+    print(
+        "- Fournisseur LLM : mock (mode démo). Aucune clé externe n'a été configurée ; "
+        "renseignez LLM_PROVIDER et la clé correspondante dans la configuration locale "
+        "pour activer un modèle réel."
+    )
 
 
 async def run_cli(model_file: str | None = None):
@@ -373,11 +447,22 @@ def main():
         action="store_true",
         help="Afficher le plan d'installation détaillé sans rien modifier",
     )
+    install_mode.add_argument(
+        "--demo",
+        action="store_true",
+        help="Exécuter l'installation du profil démo (PostgreSQL + API) après confirmation",
+    )
     parser_install_env.add_argument(
         "--mysql",
         action="store_true",
         help="Inclure le profil MySQL (import de dump et API dédiée) dans le plan",
     )
+    parser_install_env.add_argument("--api-port", type=int, default=8000, help="Port local de l'API (défaut : 8000)")
+    parser_install_env.add_argument("--postgres-port", type=int, default=5432, help="Port local de PostgreSQL (défaut : 5432)")
+    parser_install_env.add_argument("--startup-timeout", type=int, default=300, help="Délai de démarrage des services en secondes")
+    parser_install_env.add_argument("--readiness-timeout", type=int, default=120, help="Délai d'attente de /health/ready en secondes")
+    parser_install_env.add_argument("--state-dir", help="Dossier de configuration et d'état local protégé")
+    parser_install_env.add_argument("--yes", action="store_true", help="Confirmer le démarrage sans invite interactive")
 
     # Chat subcommand
     parser_chat = subparsers.add_parser("chat", help="Start conversational agent CLI")

@@ -1,0 +1,399 @@
+from __future__ import annotations
+
+import json
+import secrets
+import shlex
+import socket
+import stat
+import subprocess
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from axora.progress import ProgressCallback, publish_progress
+from axora.setup.private_files import (
+    PrivateFileError,
+    ensure_private_dir,
+    write_private_file,
+)
+
+DEFAULT_STARTUP_TIMEOUT = 300
+DEFAULT_READINESS_TIMEOUT = 120
+COMPOSE_PROJECT_NAME = "axora"
+STATE_FILE_NAME = "demo-install.json"
+ENV_FILE_NAME = "demo.env"
+
+
+class DemoInstallError(RuntimeError):
+    """Raised when the local demo installation cannot continue safely."""
+
+
+@dataclass(frozen=True)
+class DemoInstallResult:
+    api_url: str
+    docs_url: str
+    env_file: Path
+    state_path: Path
+    reused_installation: bool
+
+
+def _run(
+    command: list[str],
+    *,
+    cwd: Path,
+    timeout: int,
+) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise DemoInstallError(
+            "Docker CLI introuvable. Installez Docker et relancez la commande."
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise DemoInstallError(
+            f"La commande Docker a dépassé le délai autorisé ({timeout} s)."
+        ) from exc
+
+
+def _project_root() -> Path:
+    root = Path(__file__).resolve().parents[3]
+    if not (root / "compose.yaml").is_file() or not (root / "Dockerfile").is_file():
+        raise DemoInstallError(
+            "compose.yaml ou Dockerfile introuvable. Lancez cette commande depuis "
+            "une installation Axora complète."
+        )
+    return root
+
+
+def _port_in_use(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _default_state_dir() -> Path:
+    return Path.home() / ".config" / "axora" / "installations"
+
+
+def _validate_ports(api_port: int, postgres_port: int) -> None:
+    if not 1024 <= api_port <= 65535 or not 1024 <= postgres_port <= 65535:
+        raise DemoInstallError("Les ports locaux doivent être compris entre 1024 et 65535.")
+    if api_port == postgres_port:
+        raise DemoInstallError("Les ports API et PostgreSQL doivent être différents.")
+
+
+def _read_env_values(env_path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip("'\"")
+    except OSError as exc:
+        raise DemoInstallError(f"Configuration locale illisible : {env_path}") from exc
+    return values
+
+
+def _ensure_env_file(
+    env_path: Path,
+    *,
+    api_port: int,
+    postgres_port: int,
+    ports_explicit: bool,
+) -> tuple[dict[str, str], bool]:
+    """Return (env values, created). Reuses an existing private env file unchanged."""
+    if env_path.exists():
+        try:
+            env_mode = stat.S_IMODE(env_path.stat().st_mode)
+        except OSError as exc:
+            raise DemoInstallError(f"Impossible d'inspecter la configuration : {env_path}") from exc
+        if env_mode & 0o077:
+            raise DemoInstallError(
+                f"La configuration locale n'est pas privée (permissions {env_mode:04o}) : "
+                f"{env_path}. Restreignez ses permissions à l'utilisateur courant."
+            )
+        values = _read_env_values(env_path)
+        stored_api = int(values.get("API_PORT", "0") or 0)
+        stored_pg = int(values.get("POSTGRES_PORT", "0") or 0)
+        if not values.get("POSTGRES_PASSWORD"):
+            raise DemoInstallError(
+                f"La configuration locale est incomplète : {env_path}. "
+                "Aucune ressource n'a été modifiée."
+            )
+        if ports_explicit and (api_port != stored_api or postgres_port != stored_pg):
+            raise DemoInstallError(
+                f"Cette installation utilise déjà les ports API {stored_api} et "
+                f"PostgreSQL {stored_pg}. Relancez sans modifier les ports pour la réutiliser."
+            )
+        return values, False
+
+    _validate_ports(api_port, postgres_port)
+    conflicts = [
+        port
+        for port in (api_port, postgres_port)
+        if _port_in_use(port)
+    ]
+    if conflicts:
+        raise DemoInstallError(
+            f"Les ports locaux {', '.join(map(str, conflicts))} sont déjà utilisés. "
+            "Choisissez d'autres ports ou arrêtez le service concerné."
+        )
+
+    values = {
+        "PROJECT_NAME": "Axora",
+        "API_V1_PREFIX": "/api/v1",
+        "API_PORT": str(api_port),
+        "POSTGRES_USER": "axora",
+        "POSTGRES_PASSWORD": secrets.token_urlsafe(32),
+        "POSTGRES_DB": "axora",
+        "POSTGRES_PORT": str(postgres_port),
+        "DATABASE_URL": "",
+        "LLM_PROVIDER": "mock",
+        "LLM_API_KEY": "",
+        "MAX_AGENT_ITERATIONS": "8",
+        "AXORA_API_ENV_FILE": str(env_path.resolve()),
+    }
+    content = "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in values.items()
+    )
+    write_private_file(env_path, content)
+    return values, True
+
+
+def _load_state(state_path: Path) -> dict[str, object]:
+    if not state_path.exists():
+        return {"version": 1, "profile": "demo", "completed_steps": []}
+    try:
+        state_mode = stat.S_IMODE(state_path.stat().st_mode)
+    except OSError as exc:
+        raise DemoInstallError(f"Impossible d'inspecter l'état local : {state_path}") from exc
+    if state_mode & 0o077:
+        raise DemoInstallError(
+            f"L'état local n'est pas privé (permissions {state_mode:04o}) : {state_path}. "
+            "Restreignez ses permissions à l'utilisateur courant."
+        )
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DemoInstallError(f"État d'installation Axora illisible : {state_path}") from exc
+    if not isinstance(state, dict):
+        raise DemoInstallError(f"État d'installation invalide : {state_path}")
+    state.setdefault("completed_steps", [])
+    return state
+
+
+def _save_state(state_path: Path, state: dict[str, object]) -> None:
+    write_private_file(
+        state_path,
+        json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+    )
+
+
+def _compose_command(env_path: Path, *args: str) -> list[str]:
+    compose_path = _project_root() / "compose.yaml"
+    return [
+        "docker", "compose",
+        "--project-name", COMPOSE_PROJECT_NAME,
+        "--file", str(compose_path),
+        "--env-file", str(env_path),
+        *args,
+    ]
+
+
+def _wait_api_ready(api_url: str, timeout: int) -> None:
+    import time
+
+    start = time.monotonic()
+    last_error = ""
+    while time.monotonic() - start < timeout:
+        try:
+            with urllib.request.urlopen(f"{api_url}/health/ready", timeout=3) as response:
+                if response.status == 200:
+                    return
+        except Exception as exc:  # noqa: BLE001 - readiness probe must tolerate any failure
+            last_error = str(exc)[:200]
+        time.sleep(2)
+    raise DemoInstallError(
+        f"L'API Axora n'est pas prête après {timeout} s ({api_url}/health/ready). "
+        f"Dernière erreur : {last_error or 'aucune réponse'}. "
+        "Les conteneurs existants sont conservés ; relancez la commande pour réessayer."
+    )
+
+
+def install_demo(
+    *,
+    api_port: int = 8000,
+    postgres_port: int = 5432,
+    ports_explicit: bool = False,
+    startup_timeout: int = DEFAULT_STARTUP_TIMEOUT,
+    readiness_timeout: int = DEFAULT_READINESS_TIMEOUT,
+    state_dir: str | Path | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> DemoInstallResult:
+    """Execute the demo-profile install plan. Idempotent; never deletes resources."""
+    if startup_timeout <= 0 or readiness_timeout <= 0:
+        raise DemoInstallError("Les délais d'attente doivent être positifs.")
+
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Vérification des prérequis de l'environnement…",
+    )
+    root = _project_root()
+    docker_version = _check_docker(root)
+    compose_version = _check_compose(root)
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message=f"Docker {docker_version} et Compose {compose_version} sont disponibles.",
+    )
+
+    install_state_dir = Path(state_dir or _default_state_dir()).expanduser().resolve()
+    try:
+        ensure_private_dir(install_state_dir)
+    except PrivateFileError as exc:
+        raise DemoInstallError(str(exc)) from exc
+    env_path = install_state_dir / ENV_FILE_NAME
+    state_path = install_state_dir / STATE_FILE_NAME
+    state = _load_state(state_path)
+
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Préparation de la configuration locale protégée…",
+    )
+    env_values, env_created = _ensure_env_file(
+        env_path,
+        api_port=api_port,
+        postgres_port=postgres_port,
+        ports_explicit=ports_explicit,
+    )
+    effective_api_port = int(env_values["API_PORT"])
+    effective_pg_port = int(env_values["POSTGRES_PORT"])
+    api_url = f"http://127.0.0.1:{effective_api_port}"
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message=(
+            "Configuration locale créée (permissions 0600)."
+            if env_created
+            else "Configuration locale existante réutilisée."
+        ),
+    )
+
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Démarrage des services PostgreSQL et API Axora…",
+    )
+    compose = _compose_command(env_path)
+    config = _run_compose(
+        [*compose, "config", "--quiet"],
+        cwd=root,
+        timeout=30,
+    )
+    del config
+    _run_compose(
+        [
+            *compose,
+            "up", "--detach", "--wait",
+            "--wait-timeout", str(startup_timeout),
+            "db", "api",
+        ],
+        cwd=root,
+        timeout=startup_timeout + 30,
+    )
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message="Services PostgreSQL et API démarrés.",
+    )
+
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Vérification de la disponibilité de l'API et de la base…",
+    )
+    _wait_api_ready(api_url, readiness_timeout)
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message="API et base de données opérationnelles.",
+    )
+
+    steps = state.setdefault("completed_steps", [])
+    if isinstance(steps, list) and "demo_services_ready" not in steps:
+        steps.append("demo_services_ready")
+    state.update(
+        {
+            "profile": "demo",
+            "api_port": effective_api_port,
+            "postgres_port": effective_pg_port,
+            "env_file": str(env_path),
+            "api_url": api_url,
+        }
+    )
+    _save_state(state_path, state)
+
+    return DemoInstallResult(
+        api_url=api_url,
+        docs_url=f"{api_url}/docs",
+        env_file=env_path,
+        state_path=state_path,
+        reused_installation=not env_created,
+    )
+
+
+def _run_compose(command: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedProcess[bytes]:
+    result = _run(command, cwd=cwd, timeout=timeout)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise DemoInstallError(f"La commande Docker Compose a échoué. {detail[:1000]}")
+    return result
+
+
+def _check_docker(cwd: Path) -> str:
+    result = _run(
+        ["docker", "info", "--format", "{{.ServerVersion}}"],
+        cwd=cwd,
+        timeout=15,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise DemoInstallError(
+            "Docker est installé mais son daemon est inaccessible. "
+            f"Vérifiez son état et les permissions de l'utilisateur. {detail[:500]}"
+        )
+    return result.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _check_compose(cwd: Path) -> str:
+    result = _run(
+        ["docker", "compose", "version", "--short"],
+        cwd=cwd,
+        timeout=15,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise DemoInstallError(
+            f"Le plugin Docker Compose est inaccessible. {detail[:500]}"
+        )
+    return result.stdout.decode("utf-8", errors="replace").strip()
