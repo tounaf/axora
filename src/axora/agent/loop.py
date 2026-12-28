@@ -65,7 +65,11 @@ async def run_agent_loop(
         "(e.g. no link between events and participants), do not keep querying: answer honestly that "
         "this information is not tracked, or use `ask_user` to propose what IS available.\n"
         "- Prefer `select` with only needed attributes and always pass a small `limit` "
-        "to keep observations compact."
+        "to keep observations compact.\n"
+        "- In `final_answer` content, write for a non-technical business user: use the métier "
+        "terms from entity descriptions and synonyms (e.g. 'membre', 'fiangonana', 'association'), "
+        "never expose technical entity names (e.g. 'RoleAssignment'), table or column names "
+        "(e.g. 'zone_geographique_id'), or JSON/SQL artifacts."
     )
 
     for iteration in range(1, limit + 1):

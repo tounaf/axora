@@ -1,6 +1,15 @@
+import re
 from typing import Any
 from axora.semantic.service import SemanticModelService
 from axora.views.interface import ColumnMetadata, ViewBuilderInterface, ViewPayload
+
+
+def _humanize(key: str) -> str:
+    """Turn 'zone_geographique_id' or 'RoleAssignment' into readable words."""
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", key)
+    words = spaced.replace("_", " ").strip()
+    words = re.sub(r"\bid$", "", words).strip()
+    return words.capitalize() if words else key
 
 
 class DynamicTableViewBuilder(ViewBuilderInterface):
@@ -12,6 +21,11 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
     @property
     def view_type(self) -> str:
         return "table"
+
+    def _entity_display_name(self, entity_def, entity: str | None) -> str:
+        if entity_def and entity_def.label:
+            return entity_def.label
+        return _humanize(entity) if entity else "Données"
 
     def build(self, data: Any, entity_name: str | None = None, title: str | None = None, description: str | None = None, **kwargs: Any) -> ViewPayload:
         records: list[dict[str, Any]] = data if isinstance(data, list) else data.get("records", []) if isinstance(data, dict) else []
@@ -29,27 +43,27 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
                 attr_def = entity_def.attributes.get(key) if entity_def else None
 
                 # Determine data type dynamically
+                column_label = (
+                    (attr_def.label if attr_def else None)
+                    or _humanize(key)
+                )
                 if attr_def and attr_def.allowed_values:
                     data_type = "badge"
-                    label = attr_def.description or key.capitalize().replace("_", " ")
                 elif isinstance(records[0].get(key), list):
                     data_type = "tags"
-                    label = key.capitalize().replace("_", " ")
                 elif attr_def and attr_def.type == "date":
                     data_type = "date"
-                    label = attr_def.description or key.capitalize().replace("_", " ")
                 elif isinstance(records[0].get(key), (int, float)):
                     data_type = "number"
-                    label = key.capitalize().replace("_", " ")
                 else:
                     data_type = "string"
-                    label = (attr_def.description if attr_def else key).capitalize().replace("_", " ")
 
-                columns.append(ColumnMetadata(key=key, label=label, data_type=data_type, sortable=True))
+                columns.append(ColumnMetadata(key=key, label=column_label, data_type=data_type, sortable=True))
 
+        display_name = self._entity_display_name(entity_def, entity if entity != "Données" else None)
         return ViewPayload(
             view_type="table",
-            title=title or (f"Liste des {entity}s" if entity else "Tableau de Données"),
+            title=title or f"Liste — {display_name}",
             description=description or f"{len(records)} enregistrement(s) trouvé(s)",
             data={
                 "entity": entity,

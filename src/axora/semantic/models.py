@@ -6,6 +6,7 @@ class AttributeDefinition(BaseModel):
     column: str
     type: str
     description: str | None = None
+    label: str | None = None
     allowed_values: list[str] | None = None
 
 
@@ -24,6 +25,7 @@ class StorageDefinition(BaseModel):
 
 class EntityDefinition(BaseModel):
     description: str
+    label: str | None = None
     storage: StorageDefinition
     attributes: dict[str, AttributeDefinition] = Field(default_factory=dict)
     synonyms: list[str] = Field(default_factory=list)

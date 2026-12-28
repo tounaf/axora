@@ -6,6 +6,7 @@ model:
     Association:
       description: Association ou groupe d'activité paroissial (ex. Hommes, Femmes,
         Jeunes).
+      label: Associations
       storage:
         table: association
         id: id
@@ -53,6 +54,7 @@ model:
           through: membre_association
     Cotisation:
       description: Cotisation ou droit d'adhésion versé par un membre.
+      label: Cotisations
       storage:
         table: cotisation
         id: id
@@ -125,6 +127,7 @@ model:
           column: association_id
     Don:
       description: Don financier ou matériel offert à la communauté.
+      label: Dons
       storage:
         table: don
         id: id
@@ -190,6 +193,7 @@ model:
           column: association_id
     Evenement:
       description: Culte, assemblée ou événement organisé par la communauté.
+      label: Événements
       storage:
         table: evenement
         id: id
@@ -270,6 +274,7 @@ model:
           through: evenement_note
     Feature:
       description: Fonctionnalité ou module applicatif soumis à habilitation.
+      label: Fonctionnalités
       storage:
         table: feature
         id: id
@@ -312,6 +317,7 @@ model:
           through: permission
     Fiangonana:
       description: Paroisse ou communauté ecclésiale locale.
+      label: Fiangonana
       storage:
         table: fiangonana
         id: id
@@ -353,6 +359,7 @@ model:
           cardinality: one-to-many
     Groupe:
       description: Zone géographique ou groupe de quartier rattaché à une paroisse.
+      label: Groupes
       storage:
         table: groupe
         id: id
@@ -397,6 +404,7 @@ model:
           cardinality: one-to-many
     Media:
       description: Ressource multimédia (photo, document) liée à un événement.
+      label: Médias
       storage:
         table: media
         id: id
@@ -430,6 +438,7 @@ model:
           column: evenement_id
     Membre:
       description: Personne ou fidèle membre de la communauté paroissiale.
+      label: Membres
       storage:
         table: membre
         id: id
@@ -523,6 +532,7 @@ model:
           through: membre_association
     Note:
       description: Note textuelle ou compte-rendu associé à un événement.
+      label: Notes
       storage:
         table: note
         id: id
@@ -547,6 +557,7 @@ model:
           through: evenement_note
     Presence:
       description: Enregistrement de présence ou émargement à une activité.
+      label: Présences
       storage:
         table: presence
         id: id
@@ -583,6 +594,7 @@ model:
           column: scanned_by_id
     Role:
       description: Rôle de sécurité ou mandat organisationnel au sein de la paroisse.
+      label: Rôles
       storage:
         table: role
         id: id
@@ -619,6 +631,7 @@ model:
       description: Attribution d'un rôle à un membre dans un contexte (association,
         groupe, fiangonana). Répond aux questions 'qui est responsable / trésorier
         / secrétaire de …'.
+      label: Attributions de rôle
       storage:
         table: role_assignment
         id: id
@@ -697,6 +710,7 @@ model:
           column: role_id
     SousGroupe:
       description: Sous-groupe spécialisé opérant au sein d'une association.
+      label: Sous-groupes
       storage:
         table: sous_groupe
         id: id
@@ -728,6 +742,7 @@ model:
           cardinality: one-to-many
     TypeEvenement:
       description: 'Type ou catégorie d''événement (ex: Culte dominical, Conférence).'
+      label: Types d'événement
       storage:
         table: type_evenement
         id: id
@@ -754,6 +769,7 @@ model:
           cardinality: one-to-many
     MembreAssociation:
       description: Adhésions d'un membre à une association (table de jointure).
+      label: Adhésions
       storage:
         table: membre_association
         id: membre_id
@@ -767,6 +783,7 @@ model:
           cardinality: many-to-one
     EvenementNote:
       description: Notes associées à un événement (table de jointure).
+      label: Notes d'événement
       storage:
         table: evenement_note
         id: evenement_id
@@ -780,6 +797,7 @@ model:
           cardinality: many-to-one
     Permission:
       description: Permissions reliant un rôle à une fonctionnalité.
+      label: Permissions
       storage:
         table: permission
         id: id
