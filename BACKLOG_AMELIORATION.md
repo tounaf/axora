@@ -217,15 +217,34 @@ complexité = phase ultérieure).
 
 ### Tâches
 
-- [ ] T7.1 — Benchmark : même jeu de ~10 questions (simples + complexes)
-      sur `flash-lite` vs `gemini-3.5-flash` vs un tiers (ex. Groq
-      `gpt-oss-20b` quand quota dispo) → mesurer itérations, exactitude,
-      temps.
-- [ ] T7.2 — Documenter les résultats dans ce fichier (section "Résultats").
-- [ ] T7.3 — Mettre à jour `.env.example` / docs avec la reco modèle
-      par type de charge.
+- [x] T7.1 — Benchmark partiel (quota free tier). Protocole : 8 questions
+      identiques sur :8011 (flash-lite) et :8012 (flash), puis 4 questions
+      espacées de 70s sur lite.
+- [x] T7.2 — Résultats documentés ci-dessous.
+- [x] T7.3 — `.env.example` documente la contrainte quota par modèle.
 - [ ] T7.4 — (Plus tard) routing : classifier la demande → modèle lite
       ou costaud.
+
+### Résultats benchmark (2026-12-28, base ventes POS)
+
+| Modèle | Quota free tier observé | Résultat |
+|---|---|---|
+| `gemini-3.5-flash-lite` | **15 req/min** (+ TPM) | 3 premières questions OK (~18-20s) puis 429 → Mock. Avec espacement 70s : **4/4 correctes** (14-41s), zéro dégradé |
+| `gemini-3.5-flash` (résolu en `gemini-3.6-flash` côté API) | **20 req/JOUR** par projet+modèle | Épuisé dès les 2-3 premières questions (boucle agent = 5-10 appels/question) → `retryDelay` ~18h. **Inutilisable en gratuit pour l'agentique** |
+
+**Recommandation** : `gemini-3.5-flash-lite` reste le défaut free-tier
+raisonnable. Pour un vrai gain qualité il faut : tier payant Gemini,
+Groq payant, ou un provider type OpenRouter payant. Le plan (AX-02)
+pourra être re-testé sur un modèle costaud quand un budget sera dispo.
+
+**Anomalie détectée** : "produits les plus vendus 2026" → lite a répondu
+19 750 unités là où une requête précédente disait 19 800 — écart à
+investiguer (probablement filtres de dates légèrement différents).
+À couvrir par les evals AX-08.
+
+### Notes
+
+- Instance :8012 (flash) arrêtée après benchmark — quota journalier mort.
 
 ---
 
