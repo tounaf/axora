@@ -403,6 +403,7 @@ async def run_cli(model_file: str | None = None):
     from axora.semantic.service import SemanticModelService
     from axora.tools.create_record import CreateRecordTool
     from axora.tools.discover_model import DiscoverModelTool
+    from axora.tools.installation_status import InstallationStatusTool
     from axora.tools.query_data import QueryDataTool
     from axora.tools.registry import ToolRegistry
     from axora.tools.update_record import UpdateRecordTool
@@ -458,6 +459,7 @@ async def run_cli(model_file: str | None = None):
     registry.register(QueryDataTool(semantic_service, AsyncSessionLocal))
     registry.register(CreateRecordTool(semantic_service, AsyncSessionLocal))
     registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
+    registry.register(InstallationStatusTool())
     publish_progress(
         _display_progress,
         phase="bootstrap",

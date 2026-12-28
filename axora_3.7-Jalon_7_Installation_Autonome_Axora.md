@@ -215,6 +215,8 @@ Cette tranche ne configure pas le fournisseur LLM. L'API est démarrée sur le m
 
 **Critère de sortie :** chaque plateforme annoncée prise en charge passe un test d'installation bout en bout ; les autres sont explicitement refusées avec une procédure claire.
 
+**État du lot (première tranche, implémentée) :** outil agent `installation_status` (CLI et API) — lecture seule : inventaire des prérequis, blocages avec remédiation, plan d'installation et progression des runs précédents, avec filtrage des clés sensibles et sans jamais lire les fichiers `.env` ; il permet à l'agent d'expliquer le diagnostic et d'orienter vers `axora install --demo` (reprise idempotente des actions autorisées). Refus de plateforme explicites : Windows (procédure Docker Desktop + WSL2), macOS, installation native sans Docker et base externe sont refusés avec procédure claire dans `report.py`. Couvert par `tests/test_installation_status_tool.py` (3 tests). Reste à faire : tests d'installation bout en bout sur Windows/macOS/autres distributions avant toute annonce de prise en charge ; interface web de consentement uniquement si elle peut confirmer l'action et son plan exact (non retenue à ce stade).
+
 ---
 
 ## 7. Politique de Consentement et Sécurité

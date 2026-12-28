@@ -40,12 +40,32 @@ def _build_checks(
             PrerequisiteCheck("os_supported", Status.OK, f"{profile.os_name} {profile.os_version}".strip())
         )
     else:
+        os_name = profile.os_name.lower()
+        if "windows" in os_name:
+            remediation = (
+                "Windows n'est pas encore pris en charge par le bootstrapper. "
+                "Procédure : installez Docker Desktop avec WSL2, puis exécutez "
+                "le parcours depuis un terminal WSL2 Linux ou attendez la prise "
+                "en charge Windows (test d'installation dédié requis)."
+            )
+        elif "darwin" in os_name:
+            remediation = (
+                "macOS n'est pas encore pris en charge par le bootstrapper. "
+                "Procédure : utilisez une machine Linux ou attendez la prise en "
+                "charge macOS (test d'installation dédié requis)."
+            )
+        else:
+            remediation = (
+                "Seule une installation sur Linux est prise en charge dans "
+                "cette version ; les autres plateformes seront annoncées "
+                "uniquement après un test d'installation dédié."
+            )
         checks.append(
             PrerequisiteCheck(
                 "os_supported",
                 Status.BLOCKED,
                 f"{profile.os_name} {profile.os_version}".strip(),
-                "Seule une installation sur Linux est prise en charge dans cette version.",
+                remediation,
             )
         )
 
@@ -77,12 +97,21 @@ def _build_checks(
             )
         )
 
+    if docker.cli_available:
+        remediation = ""
+    else:
+        remediation = (
+            "Installez Docker Engine puis relancez. L'installation native sans "
+            "Docker et les bases externes ne sont pas prises en charge dans "
+            "cette version : elles seront annoncées uniquement après un test "
+            "d'installation dédié."
+        )
     checks.append(
         PrerequisiteCheck(
             "docker_cli",
             Status.OK if docker.cli_available else Status.BLOCKED,
             docker.cli_version or "Docker CLI introuvable",
-            "" if docker.cli_available else "Installez Docker Engine puis relancez.",
+            remediation,
         )
     )
 
