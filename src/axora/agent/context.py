@@ -16,6 +16,7 @@ class AgentContext(BaseModel):
     user_message: str
     history: list[dict[str, str]] = Field(default_factory=list)
     observations: list[Observation] = Field(default_factory=list)
+    degraded: bool = False
 
     def append_observation(self, tool_call: ToolCall, result: ToolResult) -> None:
         self.observations.append(Observation(tool_call=tool_call, result=result))

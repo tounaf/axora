@@ -10,6 +10,7 @@ interface Message {
   role: 'user' | 'assistant'
   content: string
   view?: ViewPayload | null
+  degraded?: boolean
   timestamp: string
 }
 
@@ -74,7 +75,7 @@ export const ChatCanvas: React.FC<ChatCanvasProps> = ({ onMessageSent, activeCon
       const reader = resp.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
-      type StreamResult = { conversation_id?: string; response?: string; view?: ViewPayload | null }
+      type StreamResult = { conversation_id?: string; response?: string; view?: ViewPayload | null; degraded?: boolean }
       let finalData: StreamResult | null = null
 
       const handleFrame = (frame: string) => {
@@ -116,6 +117,7 @@ export const ChatCanvas: React.FC<ChatCanvasProps> = ({ onMessageSent, activeCon
         role: 'assistant',
         content: completedData.response || 'Traitement effectué.',
         view: completedData.view || null,
+        degraded: completedData.degraded || false,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       }
 
@@ -185,6 +187,9 @@ export const ChatCanvas: React.FC<ChatCanvasProps> = ({ onMessageSent, activeCon
                   <div className="flex items-center space-x-2">
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                     <span className="text-xs font-semibold text-slate-700">Réponse de l'Agent Axora</span>
+                    {m.degraded && (
+                      <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded-full">Mode dégradé</span>
+                    )}
                   </div>
                   <span className="text-[11px] text-slate-400">{m.timestamp}</span>
                 </div>

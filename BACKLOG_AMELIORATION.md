@@ -98,20 +98,21 @@ erreur explicite si aucune observation fiable n'existe.
 
 ### Tâches
 
-- [ ] T3.1 — `llm/provider.py` : tracer un flag `degraded`/`fallback_used`
-      sur l'adaptateur quand le provider principal échoue et que Mock prend
-      le relais.
-- [ ] T3.2 — `agent/loop.py` : si fallback actif, préfixer/suffixer la
-      réponse finale d'un avertissement discret ("réponse approximative,
-      service IA dégradé") OU renvoyer une erreur si zéro observation
-      de tool réussie.
-- [ ] T3.3 — `api/routes.py` : propager le flag dans `ChatResponse`
-      (champ `degraded: bool` optionnel) pour que le frontend puisse
-      afficher un badge.
-- [ ] T3.4 — `index.html` + `ChatCanvas.tsx` : badge "mode dégradé" sur
-      les réponses concernées.
-- [ ] T3.5 — Tests : simuler un provider qui échoue → vérifier le flag et
-      le message.
+- [x] T3.1 — `llm/provider.py` : `_decide_via_mock_fallback()` centralise
+      les 9 sites de repli (clé absente + erreur API après retry) et
+      incrémente `adapter.degraded_calls`.
+- [x] T3.2 — `agent/loop.py` : baseline `degraded_calls` capturée en
+      début de run, comparée après chaque `decide` → `context.degraded`.
+      `agent/runtime.py` : suffixe "Mode dégradé : le service IA est
+      temporairement indisponible…" ajouté à la réponse.
+- [x] T3.3 — `api/routes.py` : `ChatResponse.degraded: bool` propagé
+      depuis `context.degraded` (visible aussi dans le flux SSE
+      `completed`).
+- [x] T3.4 — `index.html` + `ChatCanvas.tsx` : badge ambre
+      "Mode dégradé" dans l'en-tête de la carte réponse.
+- [x] T3.5 — Tests `test_agent_loop.py` (+3) : adapter Gemini avec clé
+      placeholder → `context.degraded=True` + `degraded_calls>=1` ;
+      adapter sain → `degraded=False` ; runtime → notice dans la réponse.
 
 ---
 

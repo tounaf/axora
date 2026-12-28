@@ -1,9 +1,10 @@
 from pathlib import Path
 import pytest
+from axora.agent.context import AgentContext
 from axora.agent.decisions import AgentDecision, ToolCall
 from axora.agent.loop import run_agent_loop
 from axora.agent.runtime import AgentRuntime
-from axora.llm.provider import MockLLMAdapter
+from axora.llm.provider import GeminiLLMAdapter, MockLLMAdapter
 from axora.semantic.service import SemanticModelService
 from axora.tools.discover_model import DiscoverModelTool
 from axora.tools.registry import ToolRegistry
@@ -96,6 +97,39 @@ async def test_agent_loop_max_iterations_exceeded(tool_registry):
     assert "n'ai pas pu aboutir" in response
     assert "3 étapes" in response
     assert events[-1].type == "error"
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_flags_degraded_when_provider_falls_back(tool_registry):
+    # Gemini adapter with a placeholder key deterministically delegates to Mock.
+    degraded_llm = GeminiLLMAdapter(api_key="gsk_placeholder_no_real_key")
+    context = AgentContext(user_message="Bonjour")
+
+    await run_agent_loop("Bonjour", degraded_llm, tool_registry, context=context)
+
+    assert degraded_llm.degraded_calls >= 1
+    assert context.degraded is True
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_not_degraded_on_healthy_adapter(tool_registry):
+    mock_llm = MockLLMAdapter([AgentDecision(type="final_answer", content="Tout va bien.")])
+    context = AgentContext(user_message="Bonjour")
+
+    await run_agent_loop("Bonjour", mock_llm, tool_registry, context=context)
+
+    assert context.degraded is False
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_appends_degraded_notice(tool_registry):
+    degraded_llm = GeminiLLMAdapter(api_key="gsk_placeholder_no_real_key")
+    runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=degraded_llm)
+
+    result = await runtime.process_intent_with_context("Bonjour")
+
+    assert result.context.degraded is True
+    assert "Mode dégradé" in result.response
 
 
 @pytest.mark.asyncio

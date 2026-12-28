@@ -38,6 +38,7 @@ async def run_agent_loop(
     if context is None:
         context = AgentContext(user_message=user_message, history=history or [])
     tools_schema = tool_registry.list_schemas()
+    degraded_baseline = getattr(llm_adapter, "degraded_calls", 0)
 
     system_instruction = (
         "You are Axora Intent Agent. Your goal is to fulfill user intents by discovering domain "
@@ -100,6 +101,8 @@ async def run_agent_loop(
             tools_schema=tools_schema,
             system_instruction=system_instruction,
         )
+        if getattr(llm_adapter, "degraded_calls", 0) > degraded_baseline:
+            context.degraded = True
 
         if decision.type == "final_answer":
             publish_progress(
@@ -195,6 +198,8 @@ async def run_agent_loop(
                     "with a final_answer JSON decision synthesizing the observations."
                 ),
             )
+            if getattr(llm_adapter, "degraded_calls", 0) > degraded_baseline:
+                context.degraded = True
             if final_decision.type in ("final_answer", "ask_user") and final_decision.content:
                 publish_progress(
                     progress_callback,

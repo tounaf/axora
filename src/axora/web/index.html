@@ -423,7 +423,7 @@
         removeElement(loadingId);
         if (!finalData) throw new Error("Le flux Axora s'est terminé sans réponse finale.");
 
-        appendAgentResponseCard(finalData.response || 'Traitement effectué.', finalData.view);
+        appendAgentResponseCard(finalData.response || 'Traitement effectué.', finalData.view, finalData.degraded);
 
       } catch (err) {
         removeElement(loadingId);
@@ -514,7 +514,7 @@
       last.innerHTML = `${icon}<span class="text-slate-500">${last.querySelector('span').textContent}</span>`;
     }
 
-    function appendAgentResponseCard(markdownResponse, viewData) {
+    function appendAgentResponseCard(markdownResponse, viewData, degraded) {
       const stream = document.getElementById('chatStream');
       const div = document.createElement('div');
       div.className = "flex items-start space-x-3.5";
@@ -634,6 +634,7 @@
             <div class="flex items-center space-x-2">
               <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
               <span class="text-xs font-semibold text-slate-700">Réponse de l'Agent Axora</span>
+              ${degraded ? '<span class="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 rounded-full">Mode dégradé</span>' : ''}
             </div>
             <span class="text-[11px] text-slate-400">${new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
           </div>

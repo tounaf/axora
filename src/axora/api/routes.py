@@ -71,6 +71,7 @@ class ChatResponse(BaseModel):
     response: str
     view: dict[str, Any] | None = None
     status: str = "completed"
+    degraded: bool = False
 
 
 def _extract_view(context: Any) -> dict[str, Any] | None:
@@ -114,6 +115,7 @@ async def _process_chat_message(
         response=run_result.response,
         view=_extract_view(run_result.context),
         status="completed",
+        degraded=run_result.context.degraded,
     )
 
 

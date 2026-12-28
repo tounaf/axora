@@ -332,6 +332,23 @@ def parse_agent_decision_from_json(raw_text: str, prompt: str | None = None) -> 
     return AgentDecision(type="final_answer", content=str(content_text))
 
 
+async def _decide_via_mock_fallback(owner, prompt, tools_schema, system_instruction) -> AgentDecision:
+    """Delegate to MockLLMAdapter and mark the owning adapter as degraded.
+
+    Remote adapters call this whenever they cannot serve the request
+    themselves (missing key, API error after retries). The degraded_calls
+    counter lets the agent loop flag the response as approximate instead of
+    silently returning mock-generated content.
+    """
+    owner.degraded_calls = getattr(owner, "degraded_calls", 0) + 1
+    logger.warning(
+        f"[{getattr(owner, 'provider_name', 'llm')}] Delegating to Mock adapter "
+        "(degraded mode — response may be approximate)."
+    )
+    fallback = MockLLMAdapter()
+    return await fallback.decide(prompt, tools_schema, system_instruction)
+
+
 class GroqLLMAdapter:
     """Production Groq LLM Adapter utilizing Groq's ultra-fast free Cloud API endpoints (OpenAI compatible)."""
 
@@ -367,8 +384,7 @@ class GroqLLMAdapter:
     ) -> AgentDecision:
         if not self._api_key or self._api_key.startswith("gsk_your") or self._api_key.startswith("sk-proj") or self._api_key.startswith("nvapi"):
             logger.info("[GROQ LLM] Placeholder/No API Key detected -> Using Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
         json_schema_instruction = (
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
@@ -463,8 +479,7 @@ class GroqLLMAdapter:
 
         except Exception as exc:
             logger.warning(f"[GROQ LLM API CALL FAILED] {exc}. Falling back to Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
 
 class OpenAILLMAdapter:
@@ -489,8 +504,7 @@ class OpenAILLMAdapter:
         system_instruction: str | None = None,
     ) -> AgentDecision:
         if not self._api_key or self._api_key.startswith("sk-proj-your-api-key"):
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
         raw_json_response = json.dumps({
             "type": "final_answer",
@@ -524,8 +538,7 @@ class OpenAICompatLLMAdapter(GroqLLMAdapter):
     ) -> AgentDecision:
         if not self._base_url:
             logger.info("[OPENAI-COMPAT LLM] No base URL configured -> Using Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
         return await super().decide(prompt, tools_schema, system_instruction)
 
 
@@ -553,8 +566,7 @@ class NvidiaLLMAdapter:
     ) -> AgentDecision:
         if not self._api_key or self._api_key.startswith("nvapi-your-key-here") or self._api_key.startswith("sk-proj"):
             logger.info("[NVIDIA LLM] Placeholder/No API Key detected -> Using Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
         json_schema_instruction = (
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
@@ -638,8 +650,7 @@ class NvidiaLLMAdapter:
 
         except Exception as exc:
             logger.warning(f"[NVIDIA LLM API CALL FAILED] {exc}. Falling back to Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
 
 class GeminiLLMAdapter:
@@ -666,8 +677,7 @@ class GeminiLLMAdapter:
     ) -> AgentDecision:
         if not self._api_key or self._api_key.startswith("AIzaSy_your") or self._api_key.startswith("sk-proj") or self._api_key.startswith("gsk_") or self._api_key.startswith("nvapi"):
             logger.info("[GEMINI LLM] Placeholder/No API Key detected -> Using Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
         json_schema_instruction = (
             "Respond ONLY with a valid JSON object matching the AgentDecision schema. "
@@ -750,8 +760,7 @@ class GeminiLLMAdapter:
 
         except Exception as exc:
             logger.warning(f"[GEMINI LLM API CALL FAILED] {exc}. Falling back to Dynamic Mock LLM Adapter.")
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
 
 class OllamaLLMAdapter:
@@ -868,8 +877,7 @@ class OllamaLLMAdapter:
                 f"[OLLAMA LLM API CALL FAILED] {type(exc).__name__}: {exc}. "
                 "Falling back to Dynamic Mock LLM Adapter."
             )
-            fallback = MockLLMAdapter()
-            return await fallback.decide(prompt, tools_schema, system_instruction)
+            return await _decide_via_mock_fallback(self, prompt, tools_schema, system_instruction)
 
 
 def get_llm_adapter(provider: str | None = None) -> LLMAdapter:

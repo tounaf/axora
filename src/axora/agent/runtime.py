@@ -14,6 +14,12 @@ class AgentRunResult:
     context: AgentContext
 
 
+_DEGRADED_NOTICE = (
+    "\n\n> Mode dégradé : le service IA est temporairement indisponible ; "
+    "cette réponse peut être approximative."
+)
+
+
 class AgentRuntime:
     """Core Agent Runtime orchestrating LLM adapter, tool registry, and execution loop."""
 
@@ -73,4 +79,5 @@ class AgentRuntime:
             progress_callback=progress_callback,
         )
         self._last_context = ctx
-        return AgentRunResult(response=res, context=ctx)
+        response_text = res + _DEGRADED_NOTICE if ctx.degraded else res
+        return AgentRunResult(response=response_text, context=ctx)
