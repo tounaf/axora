@@ -160,6 +160,40 @@ async def run_agent_loop(
             )
             context.append_observation(decision.tool_call, result)
 
+    # Last-chance synthesis: the agent gathered data but never produced a
+    # final answer. Give the LLM one explicit opportunity to conclude from
+    # the observations already collected instead of failing outright.
+    if context.observations:
+        try:
+            synthesis_prompt = (
+                context.build_prompt()
+                + "\n\nYou have exhausted the tool budget. You MUST now answer the user "
+                "directly with \"type\": \"final_answer\" using ONLY the observations "
+                "above. If the data is insufficient, say so honestly and ask a "
+                "targeted clarifying question."
+            )
+            final_decision = await llm_adapter.decide(
+                prompt=synthesis_prompt,
+                tools_schema=None,
+                system_instruction=(
+                    "You are Axora Intent Agent. The tool budget is exhausted: reply "
+                    "with a final_answer JSON decision synthesizing the observations."
+                ),
+            )
+            if final_decision.type in ("final_answer", "ask_user") and final_decision.content:
+                publish_progress(
+                    progress_callback,
+                    event_type="completed",
+                    phase="response",
+                    status="completed",
+                    message="Réponse synthétisée à partir des données collectées.",
+                    iteration=limit,
+                    max_iterations=limit,
+                )
+                return final_decision.content
+        except Exception:
+            logger.warning("Last-chance synthesis failed; falling back to limit message.")
+
     attempted = []
     last_error = None
     for obs in context.observations:
