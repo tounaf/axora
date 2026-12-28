@@ -23,7 +23,8 @@ class QueryDataTool:
     def description(self) -> str:
         return (
             "Query business data through structured semantic filters. Supports entity selection, "
-            "field projections, relational filters (e.g. 'paroisse.nom', 'zone.nom') and limits."
+            "field projections, relational filters (e.g. 'paroisse.nom', 'zone.nom'), aggregations "
+            "(group_by/measures/sort for counts, totals, averages and rankings) and limits."
         )
 
     @property
@@ -46,12 +47,41 @@ class QueryDataTool:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string", "description": "Field or relational path (e.g. 'nom', 'paroisse.nom', 'zone.nom')."},
-                            "operator": {"type": "string", "enum": ["equals", "contains", "greater_than", "less_than"]},
-                            "value": {"type": "string", "description": "Value to match against."},
+                            "operator": {"type": "string", "enum": ["equals", "contains", "in", "greater_than", "less_than"]},
+                            "value": {"description": "Value to match against (list for 'in')."},
                         },
                         "required": ["path", "operator", "value"],
                     },
                     "description": "List of filter conditions to apply.",
+                },
+                "group_by": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "Attribute or relational paths to group rows by (e.g. 'status', "
+                        "'product.name', 'order.customer.city'). Use with measures for counts, "
+                        "totals, averages and rankings."
+                    ),
+                },
+                "measures": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "function": {"type": "string", "enum": ["sum", "count", "avg", "min", "max"]},
+                            "field": {"type": "string", "description": "Attribute or relational path to aggregate (omit for count(*))."},
+                        },
+                        "required": ["function"],
+                    },
+                    "description": "Aggregations to compute per group (e.g. {'function': 'sum', 'field': 'quantity'}).",
+                },
+                "sort": {
+                    "type": "object",
+                    "properties": {
+                        "field": {"type": "string", "description": "Group-by path or measure alias to sort on (e.g. 'sum_quantity', 'product.name')."},
+                        "direction": {"type": "string", "enum": ["asc", "desc"]},
+                    },
+                    "description": "Ordering for aggregate results; only applies with group_by/measures.",
                 },
                 "limit": {
                     "type": "integer",
@@ -73,6 +103,9 @@ class QueryDataTool:
         select_fields = arguments.get("select")
         filters = arguments.get("filters", [])
         limit = arguments.get("limit", 50)
+        group_by = arguments.get("group_by")
+        measures = arguments.get("measures")
+        sort = arguments.get("sort")
 
         try:
             async with self._session_factory() as session:
@@ -82,6 +115,9 @@ class QueryDataTool:
                     select_fields=select_fields,
                     filters=filters,
                     limit=limit,
+                    group_by=group_by,
+                    measures=measures,
+                    sort=sort,
                 )
                 logger.info(f"[TOOL SUCCESS] query_data retrieved {len(records)} records for entity '{entity}'.")
                 return ToolResult(

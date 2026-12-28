@@ -22,6 +22,9 @@ class QueryEngine:
         select_fields: list[str] | None = None,
         filters: list[dict[str, Any]] | None = None,
         limit: int = 50,
+        group_by: list[str] | None = None,
+        measures: list[dict[str, Any]] | None = None,
+        sort: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         entity_def = self._semantic_service.get_entity_details(entity_name)
         if not entity_def:
@@ -45,89 +48,44 @@ class QueryEngine:
                     path, operator, value = flt[0], "equals", flt[1]
                 else:
                     continue
-            else:
+            elif isinstance(flt, dict):
                 path = flt.get("path")
                 operator = flt.get("operator", "equals")
                 value = flt.get("value")
+            else:
+                logger.warning(f"[QUERY ENGINE] Ignoring malformed filter: {flt!r}")
+                continue
 
             if not path:
                 continue
 
-            parts = path.split(".")
-            if len(parts) == 1:
-                attr_name = parts[0]
-                attr_def = entity_def.attributes.get(attr_name)
-                col_name = attr_def.column if attr_def else attr_name
-                if col_name in primary_table.c:
-                    column = primary_table.c[col_name]
-                    stmt = self._apply_filter(stmt, column, operator, value)
-                    logger.info(f"[QUERY ENGINE] Applied direct filter: {col_name} {operator} '{value}'")
+            stmt, column = self._resolve_column(
+                stmt=stmt,
+                joined_tables=joined_tables,
+                entity_name=entity_name,
+                entity_def=entity_def,
+                primary_table=primary_table,
+                table_name=table_name,
+                path=path,
+            )
+            if column is not None:
+                stmt = self._apply_filter(stmt, column, operator, value)
+                logger.info(f"[QUERY ENGINE] Applied filter: {path} {operator} '{value}'")
 
-            elif len(parts) == 2:
-                rel_name, target_attr = parts[0], parts[1]
-                rel_def = entity_def.relationships.get(rel_name)
-                if rel_def is None:
-                    rel_def = self._match_relationship_fuzzy(entity_def, rel_name)
-
-                if rel_def:
-                    target_entity_def = self._semantic_service.get_entity_details(rel_def.target)
-                    if target_entity_def:
-                        target_table_name = target_entity_def.storage.table
-                        target_table = get_dynamic_table(target_table_name, self._semantic_service)
-
-                        if rel_def.cardinality == "many-to-many" and rel_def.through:
-                            through_table_name = rel_def.through
-                            if through_table_name not in joined_tables:
-                                through_table = get_dynamic_table(through_table_name, self._semantic_service)
-                                target_entity_name = rel_def.target.lower()
-                                primary_fk = next(
-                                    (c for c in (f"{table_name}_id", f"{entity_name.lower()}_id") if c in through_table.c),
-                                    None,
-                                )
-                                target_fk = next(
-                                    (c for c in (f"{target_table_name}_id", f"{target_entity_name}_id") if c in through_table.c),
-                                    None,
-                                )
-                                if primary_fk and target_fk and entity_def.storage.id in primary_table.c:
-                                    stmt = stmt.join(
-                                        through_table,
-                                        primary_table.c[entity_def.storage.id] == through_table.c[primary_fk],
-                                    ).join(
-                                        target_table,
-                                        target_table.c[target_entity_def.storage.id] == through_table.c[target_fk],
-                                    )
-                                    joined_tables.add(through_table_name)
-                                    joined_tables.add(target_table_name)
-                                    logger.info(
-                                        f"[QUERY ENGINE] Joined '{target_table_name}' via junction '{through_table_name}' "
-                                        f"for relationship '{rel_name}'"
-                                    )
-                        elif target_table_name not in joined_tables and target_table_name != table_name:
-                            join_pair = self._resolve_join_columns(
-                                entity_def=entity_def,
-                                rel_def=rel_def,
-                                rel_name=rel_name,
-                                primary_table=primary_table,
-                                target_table=target_table,
-                                target_entity_def=target_entity_def,
-                                table_name=table_name,
-                                target_table_name=target_table_name,
-                            )
-                            if join_pair is not None:
-                                left_col, right_col = join_pair
-                                stmt = stmt.join(target_table, left_col == right_col)
-                            else:
-                                stmt = stmt.join(target_table)
-
-                            joined_tables.add(target_table_name)
-                            logger.info(f"[QUERY ENGINE] Joined table '{target_table_name}' via relationship '{rel_name}'")
-
-                        target_attr_def = target_entity_def.attributes.get(target_attr)
-                        col_name = target_attr_def.column if target_attr_def else target_attr
-                        if col_name in target_table.c:
-                            column = target_table.c[col_name]
-                            stmt = self._apply_filter(stmt, column, operator, value)
-                            logger.info(f"[QUERY ENGINE] Applied relational filter: {target_table_name}.{col_name} {operator} '{value}'")
+        if group_by or measures:
+            return await self._execute_aggregation(
+                session=session,
+                entity_name=entity_name,
+                entity_def=entity_def,
+                primary_table=primary_table,
+                table_name=table_name,
+                stmt=stmt,
+                joined_tables=joined_tables,
+                group_by=group_by or [],
+                measures=measures or [],
+                sort=sort,
+                limit=limit,
+            )
 
         stmt = stmt.limit(min(limit, 200))
         result = await session.execute(stmt)
@@ -165,6 +123,211 @@ class QueryEngine:
                 output.append(full_record)
 
         logger.info(f"[QUERY ENGINE SUCCESS] Returning {len(output)} mapped records.")
+        return output
+
+    def _resolve_column(
+        self,
+        *,
+        stmt,
+        joined_tables: set,
+        entity_name: str,
+        entity_def: EntityDefinition,
+        primary_table,
+        table_name: str,
+        path: str,
+    ):
+        """Resolve an 'attr' or 'relationship.attr' path to a SQL column.
+
+        Returns (stmt, column); stmt may gain joins for relational paths and
+        column is None when the path cannot be resolved.
+        """
+        parts = path.split(".")
+        if len(parts) == 1:
+            attr_name = parts[0]
+            attr_def = entity_def.attributes.get(attr_name)
+            col_name = attr_def.column if attr_def else attr_name
+            if col_name in primary_table.c:
+                return stmt, primary_table.c[col_name]
+            return stmt, None
+
+        if len(parts) != 2:
+            return stmt, None
+
+        rel_name, target_attr = parts
+        rel_def = entity_def.relationships.get(rel_name)
+        if rel_def is None:
+            rel_def = self._match_relationship_fuzzy(entity_def, rel_name)
+        if not rel_def:
+            return stmt, None
+
+        target_entity_def = self._semantic_service.get_entity_details(rel_def.target)
+        if not target_entity_def:
+            return stmt, None
+
+        target_table_name = target_entity_def.storage.table
+        target_table = get_dynamic_table(target_table_name, self._semantic_service)
+
+        if rel_def.cardinality == "many-to-many" and rel_def.through:
+            through_table_name = rel_def.through
+            if through_table_name not in joined_tables:
+                through_table = get_dynamic_table(through_table_name, self._semantic_service)
+                target_entity_name = rel_def.target.lower()
+                primary_fk = next(
+                    (c for c in (f"{table_name}_id", f"{entity_name.lower()}_id") if c in through_table.c),
+                    None,
+                )
+                target_fk = next(
+                    (c for c in (f"{target_table_name}_id", f"{target_entity_name}_id") if c in through_table.c),
+                    None,
+                )
+                if primary_fk and target_fk and entity_def.storage.id in primary_table.c:
+                    stmt = stmt.join(
+                        through_table,
+                        primary_table.c[entity_def.storage.id] == through_table.c[primary_fk],
+                    ).join(
+                        target_table,
+                        target_table.c[target_entity_def.storage.id] == through_table.c[target_fk],
+                    )
+                    joined_tables.add(through_table_name)
+                    joined_tables.add(target_table_name)
+                    logger.info(
+                        f"[QUERY ENGINE] Joined '{target_table_name}' via junction '{through_table_name}' "
+                        f"for relationship '{rel_name}'"
+                    )
+        elif target_table_name not in joined_tables and target_table_name != table_name:
+            join_pair = self._resolve_join_columns(
+                entity_def=entity_def,
+                rel_def=rel_def,
+                rel_name=rel_name,
+                primary_table=primary_table,
+                target_table=target_table,
+                target_entity_def=target_entity_def,
+                table_name=table_name,
+                target_table_name=target_table_name,
+            )
+            if join_pair is not None:
+                left_col, right_col = join_pair
+                stmt = stmt.join(target_table, left_col == right_col)
+            else:
+                stmt = stmt.join(target_table)
+
+            joined_tables.add(target_table_name)
+            logger.info(f"[QUERY ENGINE] Joined table '{target_table_name}' via relationship '{rel_name}'")
+
+        target_attr_def = target_entity_def.attributes.get(target_attr)
+        col_name = target_attr_def.column if target_attr_def else target_attr
+        if col_name in target_table.c:
+            return stmt, target_table.c[col_name]
+        return stmt, None
+
+    async def _execute_aggregation(
+        self,
+        *,
+        session: AsyncSession,
+        entity_name: str,
+        entity_def: EntityDefinition,
+        primary_table,
+        table_name: str,
+        stmt,
+        joined_tables: set,
+        group_by: list[str],
+        measures: list[dict[str, Any]],
+        sort: dict[str, Any] | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Run a GROUP BY aggregation query (counts, sums, rankings, etc.)."""
+        import sqlalchemy as sa
+
+        group_exprs: list[tuple[Any, Any]] = []
+        measure_exprs: list[Any] = []
+        expr_by_label: dict[str, Any] = {}
+
+        for path in group_by:
+            stmt, column = self._resolve_column(
+                stmt=stmt,
+                joined_tables=joined_tables,
+                entity_name=entity_name,
+                entity_def=entity_def,
+                primary_table=primary_table,
+                table_name=table_name,
+                path=path,
+            )
+            if column is None:
+                logger.warning(f"[QUERY ENGINE] aggregate group_by path unresolved: {path}")
+                continue
+            expr = column.label(path)
+            group_exprs.append((column, expr))
+            expr_by_label[path] = expr
+
+        measure_functions = {
+            "sum": sa.func.sum,
+            "count": sa.func.count,
+            "avg": sa.func.avg,
+            "min": sa.func.min,
+            "max": sa.func.max,
+        }
+        for measure in measures:
+            if not isinstance(measure, dict):
+                continue
+            fn_name = str(measure.get("function") or "count").lower()
+            field = measure.get("field")
+            factory = measure_functions.get(fn_name)
+            if factory is None:
+                logger.warning(f"[QUERY ENGINE] unknown aggregate function: {fn_name}")
+                continue
+            if fn_name == "count" and not field:
+                label = "count"
+                expr = sa.func.count().label(label)
+            else:
+                if not field:
+                    continue
+                stmt, column = self._resolve_column(
+                    stmt=stmt,
+                    joined_tables=joined_tables,
+                    entity_name=entity_name,
+                    entity_def=entity_def,
+                    primary_table=primary_table,
+                    table_name=table_name,
+                    path=field,
+                )
+                if column is None:
+                    logger.warning(f"[QUERY ENGINE] aggregate measure field unresolved: {field}")
+                    continue
+                label = f"{fn_name}_{field}"
+                expr = factory(column).label(label)
+            measure_exprs.append(expr)
+            expr_by_label[label] = expr
+
+        select_exprs = [expr for _, expr in group_exprs] + measure_exprs
+        if not select_exprs:
+            return []
+
+        stmt = stmt.with_only_columns(*select_exprs)
+        if group_exprs:
+            stmt = stmt.group_by(*[col for col, _ in group_exprs])
+
+        if sort and isinstance(sort, dict):
+            sort_field = sort.get("field")
+            direction = str(sort.get("direction") or "desc").lower()
+            order_expr = expr_by_label.get(sort_field)
+            if order_expr is not None:
+                stmt = stmt.order_by(order_expr.desc() if direction == "desc" else order_expr.asc())
+            else:
+                logger.warning(f"[QUERY ENGINE] aggregate sort field unknown: {sort_field}")
+
+        stmt = stmt.limit(min(limit, 200))
+        result = await session.execute(stmt)
+        rows = result.fetchall()
+
+        output = []
+        for row in rows:
+            output.append(
+                {
+                    k: (v if isinstance(v, (int, float, bool, type(None))) else str(v))
+                    for k, v in row._mapping.items()
+                }
+            )
+        logger.info(f"[QUERY ENGINE SUCCESS] aggregate returned {len(output)} rows.")
         return output
 
     async def _enrich_record_with_relationships(
@@ -372,7 +535,7 @@ class QueryEngine:
         try:
             import sqlalchemy as sa
             from decimal import Decimal, InvalidOperation
-            from datetime import date, datetime
+            from datetime import datetime
 
             col_type = getattr(column, "type", None)
             if isinstance(col_type, (sa.Integer, sa.BigInteger, sa.SmallInteger)):
@@ -390,7 +553,7 @@ class QueryEngine:
             elif isinstance(col_type, sa.Date):
                 for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
                     try:
-                        return date.strptime(value.strip(), fmt)
+                        return datetime.strptime(value.strip(), fmt).date()
                     except ValueError:
                         continue
         except (ValueError, InvalidOperation, TypeError):
@@ -405,6 +568,10 @@ class QueryEngine:
             import sqlalchemy as sa
             target = column if isinstance(getattr(column, "type", None), sa.String) else sa.cast(column, sa.String)
             return stmt.where(target.ilike(f"%{value}%"))
+        elif operator == "in":
+            values = value if isinstance(value, list) else [value]
+            coerced = [self._coerce_filter_value(column, v) for v in values]
+            return stmt.where(column.in_(coerced))
         elif operator == "greater_than":
             return stmt.where(column > value)
         elif operator == "less_than":

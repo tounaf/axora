@@ -103,6 +103,77 @@ async def test_query_data_tool_execution(in_memory_db, semantic_service):
 
 
 @pytest.mark.asyncio
+async def test_query_engine_group_by_count(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            group_by=["sexe"],
+            measures=[{"function": "count"}],
+        )
+        assert len(results) == 2
+        by_sexe = {r["sexe"]: r["count"] for r in results}
+        assert by_sexe == {"HOMME": 1, "FEMME": 1}
+
+
+@pytest.mark.asyncio
+async def test_query_engine_group_by_relational_path(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            group_by=["paroisse.nom"],
+            measures=[{"function": "count"}],
+            sort={"field": "count", "direction": "desc"},
+        )
+        assert len(results) == 1
+        assert results[0]["paroisse.nom"] == "Andranovelona"
+        assert results[0]["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_query_engine_aggregate_sort_on_measure(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            group_by=["zone.nom"],
+            measures=[{"function": "count"}],
+            filters=[{"path": "sexe", "operator": "in", "value": ["HOMME", "FEMME"]}],
+            sort={"field": "count", "direction": "asc"},
+        )
+        assert results[0]["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_query_engine_malformed_filter_is_skipped(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=["nom equals Rabe"],
+        )
+        assert len(results) == 2
+
+
+@pytest.mark.asyncio
+async def test_query_engine_date_filter_coercion(in_memory_db, semantic_service):
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            filters=[{"path": "date_naissance", "operator": "greater_than", "value": "1996-01-01"}],
+        )
+        assert len(results) == 1
+        assert results[0]["prenom"] == "Marie"
+
+
+@pytest.mark.asyncio
 async def test_query_engine_relational_enrichment(in_memory_db, semantic_service):
     engine = QueryEngine(semantic_service)
     async with in_memory_db() as session:
