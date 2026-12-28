@@ -48,5 +48,7 @@ class SemanticModel(BaseModel):
 
 class EntityOverview(BaseModel):
     name: str
+    label: str | None = None
     description: str
     synonyms: list[str]
+    table: str | None = None

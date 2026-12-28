@@ -32,8 +32,10 @@ class SemanticModelService:
         return [
             EntityOverview(
                 name=name,
+                label=entity.label,
                 description=entity.description,
                 synonyms=entity.synonyms,
+                table=entity.storage.table,
             )
             for name, entity in self._model.entities.items()
         ]

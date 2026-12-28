@@ -84,7 +84,7 @@
           </svg>
           <span>Modèle métier</span>
         </a>
-        <a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="sendQuickMessage('Lister tous les membres')">
+        <a id="dataNavLink" class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="sendQuickMessage('Afficher la liste des données')">
           <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path d="M4 7v10c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3V7M4 7c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3M4 7c0-2 1.5-3 3.5-3h9c2 0 3.5 1 3.5 3m-16 5c0 2 1.5 3 3.5 3h9c2 0 3.5-1 3.5-3" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
           </svg>
@@ -131,7 +131,7 @@
           <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
           </svg>
-          <span>Domaine : <strong class="font-semibold text-slate-900" id="modelNameLabel">Gestion paroissiale (v0.2)</strong></span>
+          <span>Domaine : <strong class="font-semibold text-slate-900" id="modelNameLabel">Modèle métier</strong></span>
         </button>
       </div>
       <div class="flex items-center space-x-4">
@@ -167,11 +167,8 @@
                 <p class="text-[11px] text-slate-500">Choisissez une suggestion ci-dessous ou saisissez votre intention métier.</p>
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2 pt-2">
-              <button onclick="sendQuickMessage('Qui est Rasoa')" class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 rounded-lg transition">🔍 Qui est Rasoa ?</button>
-              <button onclick="sendQuickMessage('Lister tous les membres')" class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 rounded-lg transition">👥 Lister tous les membres</button>
-              <button onclick="sendQuickMessage('Quels sont les membres qui n\'ont pas d\'association ?')" class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 rounded-lg transition">🏷️ Membres sans association</button>
-              <button onclick="sendQuickMessage('Lister tous les églises enregistrés')" class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 rounded-lg transition">⛪ Lister les églises</button>
+            <div class="flex flex-wrap items-center gap-2 pt-2" id="suggestionButtons">
+              <span class="text-[11px] text-slate-400">Chargement des suggestions…</span>
             </div>
           </div>
         </div>
@@ -179,7 +176,7 @@
         <!-- Chat Input Bar -->
         <div class="pt-2 sticky bottom-0 bg-[#f8fafc] pb-2">
           <form id="chatForm" onsubmit="handleFormSubmit(event)" class="relative bg-white border border-slate-300 rounded-2xl shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 flex items-center px-3 py-2 transition">
-            <input id="chatInput" autocomplete="off" class="flex-1 border-0 focus:ring-0 text-sm text-slate-800 placeholder-slate-400 px-3 py-1 bg-transparent" placeholder="Écrivez votre intention métier (ex: Qui sont les membres d'Andoharanofotsy ?)..." type="text"/>
+            <input id="chatInput" autocomplete="off" class="flex-1 border-0 focus:ring-0 text-sm text-slate-800 placeholder-slate-400 px-3 py-1 bg-transparent" placeholder="Posez votre question métier en langage naturel…" type="text"/>
             <button id="sendBtn" class="w-9 h-9 bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center justify-center shadow transition flex-shrink-0" type="submit">
               <svg class="w-4 h-4 translate-x-0.5 -translate-y-0.5 transform rotate-45" fill="currentColor" viewBox="0 0 20 20">
                 <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z"></path>
@@ -217,20 +214,7 @@
               <span>Concepts mobilisés</span>
             </div>
             <div class="space-y-2.5" id="inspectorConcepts">
-              <div>
-                <div class="flex items-center gap-1.5 font-medium text-slate-900">
-                  <span>Membre</span>
-                  <span class="px-1.5 py-0.5 text-[9px] bg-emerald-50 text-emerald-600 border border-emerald-200 rounded">canonique</span>
-                </div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Synonymes : adhérent, fidèle</div>
-              </div>
-              <div>
-                <div class="flex items-center gap-1.5 font-medium text-slate-900">
-                  <span>Paroisse</span>
-                  <span class="px-1.5 py-0.5 text-[9px] bg-emerald-50 text-emerald-600 border border-emerald-200 rounded">canonique</span>
-                </div>
-                <div class="text-[11px] text-slate-400 mt-0.5">Synonymes : église, communauté</div>
-              </div>
+              <div class="text-[11px] text-slate-400">Les concepts du modèle métier apparaîtront ici.</div>
             </div>
           </div>
           <!-- Card 3: Données consultées -->
@@ -244,9 +228,7 @@
             <div>
               <span class="text-[11px] text-slate-500 font-medium">Table(s) :</span>
               <div class="flex flex-wrap gap-1.5 mt-1" id="inspectorTables">
-                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] rounded font-mono">membre</span>
-                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] rounded font-mono">paroisse</span>
-                <span class="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] rounded font-mono">association</span>
+                <span class="text-[11px] text-slate-400">Tables du modèle métier</span>
               </div>
             </div>
           </div>
@@ -261,6 +243,99 @@
   <!-- JS Logic -->
   <script>
     let activeConversationId = null;
+    let AXORA_ENTITIES = [];
+    let AXORA_MODEL = null;
+
+    function humanizeName(name) {
+      const spaced = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+      return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+    }
+
+    function entityLabel(e) {
+      return e.label || humanizeName(e.name);
+    }
+
+    function isJoinEntity(name, allNames) {
+      const lower = name.toLowerCase();
+      return allNames.some(a => a !== name && lower.startsWith(a.toLowerCase()) && lower.length > a.length + 3)
+        && allNames.some(b => b !== name && lower.endsWith(b.toLowerCase()) && lower.length > b.length + 3);
+    }
+
+    function mainEntities() {
+      const names = AXORA_ENTITIES.map(e => e.name);
+      return AXORA_ENTITIES.filter(e => !isJoinEntity(e.name, names));
+    }
+
+    async function loadModelInfo() {
+      try {
+        const resp = await fetch('/api/v1/model/overview');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        AXORA_MODEL = data;
+        AXORA_ENTITIES = data.entities || [];
+
+        const mains = mainEntities();
+        const label = document.getElementById('modelNameLabel');
+        if (label) label.textContent = `${data.model_name} (v${data.version}) — ${mains.length} entités`;
+
+        renderSuggestions(mains);
+        renderInspectorConcepts(mains);
+        renderInspectorTables(mains);
+        updateModelSidebarAlert(data, mains);
+      } catch (_) { /* UI remains usable without model info */ }
+    }
+
+    function renderSuggestions(mains) {
+      const container = document.getElementById('suggestionButtons');
+      if (!container) return;
+      const prompts = [];
+      if (mains[0]) prompts.push({ icon: '📊', text: `Combien de ${entityLabel(mains[0]).toLowerCase()} au total ?`, query: `Combien de ${entityLabel(mains[0]).toLowerCase()} au total ?` });
+      mains.slice(0, 3).forEach(e => {
+        const q = `Afficher la liste des ${entityLabel(e).toLowerCase()}`;
+        prompts.push({ icon: '📋', text: `Liste des ${entityLabel(e).toLowerCase()}`, query: q });
+      });
+      container.innerHTML = prompts.map(p =>
+        `<button onclick="sendQuickMessage('${p.query.replace(/'/g, "\\'")}')" class="px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs text-slate-700 rounded-lg transition">${p.icon} ${escapeHtml(p.text)}</button>`
+      ).join('');
+      const dataLink = document.getElementById('dataNavLink');
+      if (dataLink && mains[0]) dataLink.setAttribute('onclick', `sendQuickMessage('Afficher la liste des ${entityLabel(mains[0]).toLowerCase()}')`);
+    }
+
+    function renderInspectorConcepts(mains) {
+      const container = document.getElementById('inspectorConcepts');
+      if (!container) return;
+      const withSynonyms = mains.filter(e => e.synonyms && e.synonyms.length).slice(0, 3);
+      const shown = withSynonyms.length ? withSynonyms : mains.slice(0, 3);
+      container.innerHTML = shown.map(e => `
+        <div>
+          <div class="flex items-center gap-1.5 font-medium text-slate-900">
+            <span>${escapeHtml(entityLabel(e))}</span>
+            <span class="px-1.5 py-0.5 text-[9px] bg-emerald-50 text-emerald-600 border border-emerald-200 rounded">canonique</span>
+          </div>
+          ${e.synonyms && e.synonyms.length ? `<div class="text-[11px] text-slate-400 mt-0.5">Synonymes : ${escapeHtml(e.synonyms.slice(0, 4).join(', '))}</div>` : ''}
+        </div>`).join('');
+    }
+
+    function renderInspectorTables(mains) {
+      const container = document.getElementById('inspectorTables');
+      if (!container) return;
+      const tables = mains.map(e => e.table).filter(Boolean).slice(0, 8);
+      container.innerHTML = tables.length
+        ? tables.map(t => `<span class="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] rounded font-mono">${escapeHtml(t)}</span>`).join('')
+        : '<span class="text-[11px] text-slate-400">Tables du modèle métier</span>';
+    }
+
+    function updateModelSidebarAlert(data, mains) {
+      // The sidebar model alert is informational; refresh its text via title attribute
+      const links = document.querySelectorAll('a[onclick^="alert"]');
+      links.forEach(a => {
+        if (a.textContent.includes('Modèle métier')) {
+          a.setAttribute('onclick', `alert(${JSON.stringify(`Modèle sémantique: ${data.model_name} v${data.version}. Entités: ${mains.slice(0, 8).map(entityLabel).join(', ')}${mains.length > 8 ? '…' : ''}`)})`);
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', loadModelInfo);
 
     function sendQuickMessage(text) {
       document.getElementById('chatInput').value = text;
