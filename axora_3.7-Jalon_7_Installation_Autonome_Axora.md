@@ -205,6 +205,8 @@ Cette tranche ne configure pas le fournisseur LLM. L'API est démarrée sur le m
 
 **Critère de sortie :** le rapport final expose exactement les composants opérationnels et les limitations restantes.
 
+**État du lot (implémenté, profil démo) :** après `install_demo`, `_configure_llm` propose le choix du fournisseur en langage simple (ou `--llm-provider`/`--llm-model`), saisit la clé via `getpass` ou `AXORA_LLM_API_KEY` (jamais affichée ni journalisée), teste la connectivité via `GET {base}/models` sans donnée métier (`src/axora/setup/llm_setup.py`), écrit la configuration dans `demo.env` (0600), recrée les services (`restart_demo_services`) et persiste provider/modèle sans secret dans l'état. Échec de connectivité ou clé absente → repli explicite sur `mock`. Readiness détaillée : `GET /health/components` distingue `api`, `database`, `schema` (manifeste vs tables réelles) et `llm` (provider, modèle, clé configurée oui/non) sans secret ; `/health` et `/health/ready` inchangés. Couvert par `tests/test_llm_setup.py` (13 tests). Reste à faire : validation réelle avec une clé fournisseur et parcours guidé non technique.
+
 ### Lot 5 - Intégration de l'agent et extension de plateformes
 
 - Permettre à l'agent d'expliquer le diagnostic et de poursuivre les actions déjà autorisées.

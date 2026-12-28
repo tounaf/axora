@@ -291,15 +291,107 @@ def _run_demo_install(args: argparse.Namespace, report) -> None:
     print(f"- API Axora      : {result.api_url}")
     print(f"- Documentation  : {result.docs_url}")
     print(f"- Table de bord  : {result.api_url}/ui")
+    print(f"- Santé détaillée: {result.api_url}/health/components")
     print(f"- Configuration  : {result.env_file} (permissions 0600, non affichée)")
     print(f"- État local     : {result.state_path} (aucun secret enregistré)")
     if result.reused_installation:
         print("- Installation existante réutilisée : configuration et volumes conservés.")
-    print(
-        "- Fournisseur LLM : mock (mode démo). Aucune clé externe n'a été configurée ; "
-        "renseignez LLM_PROVIDER et la clé correspondante dans la configuration locale "
-        "pour activer un modèle réel."
+    _configure_llm(args, result)
+
+
+def _choose_llm_provider() -> str:
+    from axora.setup.llm_setup import PROVIDER_SPECS
+
+    print("\n-- Fournisseur LLM --")
+    for index, spec in enumerate(PROVIDER_SPECS.values(), start=1):
+        print(f"  {index}. {spec.label}")
+    try:
+        answer = input("Choisissez un fournisseur [1/Entrée = mode démo] : ").strip()
+    except EOFError:
+        return "mock"
+    if not answer:
+        return "mock"
+    try:
+        return list(PROVIDER_SPECS.values())[int(answer) - 1].name
+    except (ValueError, IndexError):
+        print("Choix invalide : mode démo conservé.")
+        return "mock"
+
+
+def _configure_llm(args: argparse.Namespace, result) -> None:
+    import getpass
+    import os
+
+    from axora.setup.demo_install import (
+        DemoInstallError,
+        record_llm_provider,
+        restart_demo_services,
     )
+    from axora.setup.llm_setup import (
+        env_updates_for_provider,
+        get_provider_spec,
+        test_provider_connectivity,
+        upsert_env_values,
+    )
+
+    provider = getattr(args, "llm_provider", None)
+    if provider is None:
+        provider = "mock" if args.yes else _choose_llm_provider()
+
+    try:
+        spec = get_provider_spec(provider)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    if spec.name == "mock":
+        record_llm_provider(result.state_path, "mock", None)
+        print(
+            "- Fournisseur LLM : mock (mode démo). Aucune clé externe n'a été "
+            "configurée ; relancez avec --llm-provider pour activer un modèle réel."
+        )
+        return
+
+    api_key = os.environ.get("AXORA_LLM_API_KEY", "")
+    if not api_key and not args.yes:
+        try:
+            api_key = getpass.getpass(
+                f"Clé API {spec.label} (saisie masquée, jamais affichée ni journalisée) : "
+            ).strip()
+        except EOFError:
+            api_key = ""
+    model = getattr(args, "llm_model", None) or spec.default_model
+
+    if spec.key_required and not api_key:
+        print(
+            "- Fournisseur LLM : aucune clé fournie ; mode démo (mock) conservé. "
+            "Relancez avec AXORA_LLM_API_KEY ou une saisie interactive."
+        )
+        record_llm_provider(result.state_path, "mock", None)
+        return
+
+    ok, detail = test_provider_connectivity(spec, api_key=api_key or None)
+    if not ok:
+        print(
+            f"- Fournisseur LLM : connectivité impossible ({detail}). "
+            "Mode démo (mock) conservé ; vérifiez la clé et le réseau puis relancez."
+        )
+        record_llm_provider(result.state_path, "mock", None)
+        return
+
+    updates = env_updates_for_provider(spec, api_key=api_key or None, model=model)
+    try:
+        upsert_env_values(result.env_file, updates)
+        restart_demo_services(
+            result.env_file,
+            startup_timeout=args.startup_timeout,
+            readiness_timeout=args.readiness_timeout,
+            progress_callback=_display_progress,
+        )
+    except DemoInstallError as exc:
+        raise SystemExit(f"Échec redémarrage après configuration LLM : {exc}") from exc
+
+    record_llm_provider(result.state_path, spec.name, model)
+    print(f"- Fournisseur LLM : {spec.name} (modèle : {model}) — connectivité vérifiée.")
 
 
 async def run_cli(model_file: str | None = None):
@@ -477,6 +569,8 @@ def main():
     parser_install_env.add_argument("--state-dir", help="Dossier de configuration et d'état local protégé")
     parser_install_env.add_argument("--yes", action="store_true", help="Confirmer le démarrage sans invite interactive")
     parser_install_env.add_argument("--seed", action="store_true", help="Charger les données de démonstration (base neuve uniquement)")
+    parser_install_env.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "ollama"], help="Fournisseur LLM à configurer après l'installation")
+    parser_install_env.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
 
     # Chat subcommand
     parser_chat = subparsers.add_parser("chat", help="Start conversational agent CLI")

@@ -58,6 +58,90 @@ async def readiness_check() -> dict[str, str]:
     return {"status": "ready", "service": "axora", "database": "ready"}
 
 
+async def _schema_status() -> dict[str, object]:
+    """Compare the semantic manifest expectations with the live database schema."""
+    from pathlib import Path
+
+    from axora.config import settings
+
+    manifest = Path(settings.SEMANTIC_MODEL_PATH)
+    if not manifest.is_file():
+        return {"status": "unavailable", "detail": "manifeste introuvable"}
+
+    try:
+        from sqlalchemy import inspect
+
+        from axora.data.database import engine
+        from axora.data.dynamic_models import build_dynamic_tables
+        from axora.semantic.service import SemanticModelService
+
+        semantic_service = SemanticModelService.from_yaml(manifest)
+        expected = set(build_dynamic_tables(semantic_service).keys())
+        async with engine.connect() as connection:
+            existing = set(
+                await connection.run_sync(
+                    lambda conn: inspect(conn).get_table_names()
+                )
+            )
+        missing = sorted(expected - existing)
+        return {
+            "status": "ready" if not missing else "degraded",
+            "manifest": manifest.name,
+            "expected_tables": len(expected),
+            "missing_tables": missing,
+        }
+    except Exception as exc:  # noqa: BLE001 - health endpoint must not crash
+        logger.warning("Schema readiness check failed: %s", exc)
+        return {"status": "unavailable", "detail": "inspection impossible"}
+
+
+def _llm_status() -> dict[str, object]:
+    """Report the configured LLM provider without exposing any credential."""
+    from axora.config import settings
+    from axora.llm.provider import get_llm_adapter
+    from axora.setup.llm_setup import PROVIDER_SPECS
+
+    adapter = get_llm_adapter()
+    provider = adapter.provider_name
+    spec = PROVIDER_SPECS.get(provider)
+    key_configured = False
+    if spec is not None and spec.env_key:
+        key_configured = bool(getattr(settings, spec.env_key, ""))
+    elif provider != "mock":
+        key_configured = bool(settings.LLM_API_KEY)
+    return {
+        "status": "ready" if provider == "mock" or key_configured or (spec and spec.local) else "degraded",
+        "provider": provider,
+        "model": adapter.model_name,
+        "mode": "demo" if provider == "mock" else "remote",
+        "key_configured": key_configured,
+    }
+
+
+@app.get("/health/components", tags=["Health"])
+async def components_check() -> dict[str, object]:
+    """Detailed readiness: API, database, schema and LLM, without secrets."""
+    db_ready = await _database_is_ready()
+    schema = await _schema_status() if db_ready else {"status": "unavailable", "detail": "base indisponible"}
+    llm = _llm_status()
+
+    degraded = (
+        not db_ready
+        or schema.get("status") != "ready"
+        or llm.get("status") == "degraded"
+    )
+    return {
+        "status": "degraded" if degraded else "ready",
+        "service": "axora",
+        "components": {
+            "api": {"status": "ready"},
+            "database": {"status": "ready" if db_ready else "unavailable"},
+            "schema": schema,
+            "llm": llm,
+        },
+    }
+
+
 @app.get("/", tags=["Root"])
 async def root() -> dict[str, str]:
     return {

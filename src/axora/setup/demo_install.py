@@ -564,6 +564,54 @@ def install_demo(
     )
 
 
+def restart_demo_services(
+    env_file: Path,
+    *,
+    startup_timeout: int = DEFAULT_STARTUP_TIMEOUT,
+    readiness_timeout: int = DEFAULT_READINESS_TIMEOUT,
+    progress_callback: ProgressCallback | None = None,
+) -> str:
+    """Re-apply Compose config (e.g. after an env-file change) and wait for readiness."""
+    root = _project_root()
+    env_path = Path(env_file).expanduser().resolve()
+    values = _read_env_values(env_path)
+    api_port = int(values.get("API_PORT", "8000"))
+    api_url = f"http://127.0.0.1:{api_port}"
+
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="started",
+        message="Recréation des services avec la nouvelle configuration…",
+    )
+    compose = _compose_command(env_path)
+    _run_compose(
+        [
+            *compose,
+            "up", "--detach", "--wait",
+            "--wait-timeout", str(startup_timeout),
+            "db", "api",
+        ],
+        cwd=root,
+        timeout=startup_timeout + 30,
+    )
+    _wait_api_ready(api_url, readiness_timeout)
+    publish_progress(
+        progress_callback,
+        phase="installation",
+        status="completed",
+        message="Services redémarrés et prêts.",
+    )
+    return api_url
+
+
+def record_llm_provider(state_path: Path, provider: str, model: str | None) -> None:
+    """Persist the active LLM provider in install state (never the API key)."""
+    state = _load_state(state_path)
+    state["llm"] = {"provider": provider, "model": model or ""}
+    _save_state(state_path, state)
+
+
 def _run_compose(command: list[str], *, cwd: Path, timeout: int) -> subprocess.CompletedProcess[bytes]:
     result = _run(command, cwd=cwd, timeout=timeout)
     if result.returncode != 0:
