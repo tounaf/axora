@@ -112,10 +112,18 @@ async def run_agent_loop(
 
         if decision.type == "call_tool" and decision.tool_call:
             tool_name = decision.tool_call.name
+            tool_args = decision.tool_call.arguments or {}
             tool_message = _TOOL_PROGRESS_MESSAGES.get(
                 tool_name,
                 "Exécution d'une action Axora en cours…",
             )
+            detail = (
+                tool_args.get("entity")
+                or tool_args.get("concept")
+                or tool_args.get("name")
+            )
+            if detail:
+                tool_message = f"{tool_message} ({detail})"
             publish_progress(
                 progress_callback,
                 phase="tool_execution",
