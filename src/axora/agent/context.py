@@ -18,6 +18,8 @@ class AgentContext(BaseModel):
     observations: list[Observation] = Field(default_factory=list)
     degraded: bool = False
     plan_steps: list[str] = Field(default_factory=list)
+    context_entity: str | None = None
+    known_entities: list[str] = Field(default_factory=list)
 
     def append_observation(self, tool_call: ToolCall, result: ToolResult) -> None:
         self.observations.append(Observation(tool_call=tool_call, result=result))
@@ -41,12 +43,34 @@ class AgentContext(BaseModel):
             for idx, step in enumerate(self.plan_steps, 1):
                 prompt_parts.append(f"{idx}. {step}")
 
+        if self.context_entity:
+            prompt_parts.append("\n=== Conversation Context ===")
+            prompt_parts.append(
+                f"Focus entity from the previous exchange: '{self.context_entity}'. "
+                "Resolve follow-up questions and pronouns against it unless the new "
+                "message clearly names another entity."
+            )
+
+        if self.known_entities:
+            prompt_parts.append(
+                "\n=== Entities Already Discovered in This Conversation ==="
+            )
+            prompt_parts.append(
+                ", ".join(self.known_entities[:20])
+                + " — their structure is already known; call discover_model only for new concepts."
+            )
+
         explored = self._explored_concepts()
         if explored:
             prompt_parts.append(
                 "\n=== Already Explored (do not call discover_model again for these) ==="
             )
             prompt_parts.append(", ".join(explored))
+
+        tried = self._tried_queries()
+        if tried:
+            prompt_parts.append("\n=== Queries Already Tried This Turn ===")
+            prompt_parts.extend(tried)
 
         if self.observations:
             prompt_parts.append("\n=== Tool Execution Observations ===")
@@ -81,6 +105,41 @@ class AgentContext(BaseModel):
                                 concepts.append(str(name))
         return concepts[:20]
 
+    def _tried_queries(self) -> list[str]:
+        """One-line summary of query_data calls already made this turn,
+        flagging empty results so the agent does not retry identical filters."""
+        lines: list[str] = []
+        seen: set[str] = set()
+        for obs in self.observations:
+            if obs.tool_call.name != "query_data":
+                continue
+            args = obs.tool_call.arguments or {}
+            entity = args.get("entity", "?")
+            filters = args.get("filters")
+            filters_key = json.dumps(filters, sort_keys=True, default=str) if filters else ""
+            dedupe_key = f"{entity}|{filters_key}"
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+
+            status = obs.result.status
+            count = None
+            if isinstance(obs.result.data, dict):
+                count = obs.result.data.get("count")
+                if count is None and isinstance(obs.result.data.get("records"), list):
+                    count = len(obs.result.data["records"])
+            if status == "success":
+                note = f"{count} record(s)" if count is not None else "success"
+                if count == 0:
+                    note += " — EMPTY: do not retry identical filters"
+            else:
+                note = f"error: {obs.result.message or obs.result.error_code or 'failed'}"
+            filters_desc = f", filters={filters_key}" if filters_key else ""
+            lines.append(f"- query_data(entity='{entity}'{filters_desc}) -> {note}")
+            if len(lines) >= 10:
+                break
+        return lines
+
     @staticmethod
     def _serialize_observation_data(data: Any) -> str:
         """Serialize tool data for the prompt, keeping valid JSON by trimming
@@ -106,3 +165,37 @@ class AgentContext(BaseModel):
                 if len(payload) <= _MAX_OBSERVATION_PAYLOAD:
                     return payload
         return payload[:_MAX_OBSERVATION_PAYLOAD] + "…[tronqué]"
+
+
+def extract_focus_entity(context: AgentContext) -> str | None:
+    """Entity most recently queried/rendered — candidate 'current focus'
+    for follow-up questions in the same session."""
+    for obs in reversed(context.observations):
+        if obs.tool_call.name not in ("query_data", "render_view", "create_record", "update_record"):
+            continue
+        args = obs.tool_call.arguments or {}
+        entity = args.get("entity")
+        if entity and obs.result.status == "success":
+            return str(entity)
+        if isinstance(obs.result.data, dict) and obs.result.data.get("entity"):
+            return str(obs.result.data["entity"])
+    return None
+
+
+def extract_known_entities(context: AgentContext) -> list[str]:
+    """Entities successfully discovered or queried during a run — carried
+    over to the next turn so the agent does not re-explore them."""
+    names: list[str] = []
+    for obs in context.observations:
+        if obs.result.status != "success":
+            continue
+        args = obs.tool_call.arguments or {}
+        if obs.tool_call.name == "discover_model":
+            label = args.get("concept") or args.get("entity") or args.get("name")
+            if label and str(label) not in names:
+                names.append(str(label))
+        elif obs.tool_call.name == "query_data":
+            entity = args.get("entity")
+            if entity and str(entity) not in names:
+                names.append(str(entity))
+    return names[:30]

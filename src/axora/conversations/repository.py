@@ -14,6 +14,8 @@ class ConversationMessage(BaseModel):
 class ConversationSession(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     messages: list[ConversationMessage] = Field(default_factory=list)
+    context_entity: str | None = None
+    known_entities: list[str] = Field(default_factory=list)
     created_at: str = Field(default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat())
 

@@ -594,6 +594,7 @@ async def run_cli(model_file: str | None = None):
                 user_input,
                 history=history,
                 progress_callback=_display_progress,
+                inherit_session_state=True,
             )
 
             print(f"\nAxora Agent > {response}\n")

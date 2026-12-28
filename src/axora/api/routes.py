@@ -6,7 +6,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
-from axora.agent.context import AgentContext
+from axora.agent.context import (
+    AgentContext,
+    extract_focus_entity,
+    extract_known_entities,
+)
 from axora.agent.runtime import AgentRuntime
 from axora.config import settings
 from axora.conversations.repository import conversation_repo
@@ -108,8 +112,18 @@ async def _process_chat_message(
         user_message=request.message,
         history=history,
         progress_callback=progress_callback,
+        context_entity=session.context_entity,
+        known_entities=list(session.known_entities),
     )
     conversation_repo.add_message(session.id, role="assistant", content=run_result.response)
+
+    focus = extract_focus_entity(run_result.context)
+    if focus:
+        session.context_entity = focus
+    known = extract_known_entities(run_result.context)
+    if known:
+        merged = list(dict.fromkeys([*session.known_entities, *known]))
+        session.known_entities = merged[:30]
     return ChatResponse(
         conversation_id=session.id,
         response=run_result.response,

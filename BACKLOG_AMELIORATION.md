@@ -167,18 +167,26 @@ précédente.
 
 ### Tâches
 
-- [ ] T5.1 — `agent/context.py` : indexer les observations par outil +
-      arguments clés ; exposer dans `build_prompt` un résumé
-      "déjà exploré / déjà vide".
-- [ ] T5.2 — Détection de question de suivi : si le message ne nomme pas
-      d'entité mais que la dernière réponse porte une `view.entity`,
-      injecter "contexte courant : <entité>" dans le prompt.
-- [ ] T5.3 — Cache `discover_model` par entité dans la session
-      (évite l'appel LLM/outil redondant — l'outil est déjà rapide,
-      l'enjeu est surtout le prompt).
-- [ ] T5.4 — Tests `test_agent_loop.py` : historique avec entité →
-      question courte résolue sans discover_model.
-- [ ] T5.5 — Test réel : suite de questions sur :8001.
+- [x] T5.1 — `agent/context.py` : section "Queries Already Tried This Turn"
+      (entity + filtres + statut + count, dédup, flag `EMPTY: do not retry
+      identical filters`) + guideline prompt anti-répétition.
+- [x] T5.2 — `AgentContext.context_entity` : `extract_focus_entity()` depuis
+      les observations (query_data/render_view/create/update) ; injecté via
+      section "=== Conversation Context ===" ("Focus entity from the
+      previous exchange… resolve pronouns against it").
+- [x] T5.3 — Mémoire inter-tours : `ConversationSession.context_entity` +
+      `known_entities` (persistés par session dans `routes.py` via
+      `extract_known_entities()` → section "Entities Already Discovered").
+      CLI : `inherit_session_state=True` dérive l'état depuis
+      `runtime.last_context` (session unique).
+- [x] T5.4 — Tests `test_agent_loop.py` : sections prompt, dédup, extraction,
+      héritage runtime avec/sans flag (7 tests ajoutés).
+- [x] T5.5 — Test réel :8011 (ventes) — Q1 "canaux de vente + CA" puis
+      Q2 "et combien de commandes ont été passées ?" → contexte ventes
+      résolu sans re-préciser l'entité. ⚠ Anomalie découverte : réponse
+      "6000 commandes par canal, 24000 total" alors que `sales_orders`
+      contient 6000 lignes — le `count` agrégé sur jointure surestime
+      (à couvrir par AX-06 auto-vérification).
 
 ---
 

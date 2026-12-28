@@ -216,3 +216,95 @@ async def test_agent_runtime_process_intent(tool_registry):
 
     response = await runtime.process_intent("Test Runtime")
     assert response == "Exécution réussie via Runtime."
+
+
+# --- AX-05: session memory & conversational context ---
+
+from axora.agent.context import extract_focus_entity, extract_known_entities
+from axora.tools.interface import ToolResult
+
+
+def _ctx_with_query(entity: str = "Membre", count: int = 0) -> AgentContext:
+    ctx = AgentContext(user_message="suite")
+    ctx.append_observation(
+        ToolCall(name="query_data", arguments={"entity": entity, "filters": {"nom": {"eq": "X"}}}),
+        ToolResult(status="success", data={"entity": entity, "count": count, "records": []}),
+    )
+    return ctx
+
+
+def test_prompt_includes_conversation_context_and_known_entities():
+    ctx = AgentContext(
+        user_message="et ses cotisations ?",
+        context_entity="Membre",
+        known_entities=["Membre", "Cotisation"],
+    )
+    prompt = ctx.build_prompt()
+    assert "=== Conversation Context ===" in prompt
+    assert "'Membre'" in prompt
+    assert "=== Entities Already Discovered in This Conversation ===" in prompt
+    assert "Cotisation" in prompt
+
+
+def test_prompt_flags_empty_queries_as_do_not_retry():
+    ctx = _ctx_with_query(count=0)
+    prompt = ctx.build_prompt()
+    assert "=== Queries Already Tried This Turn ===" in prompt
+    assert "EMPTY" in prompt
+    assert "Membre" in prompt
+
+
+def test_prompt_tried_queries_dedupes_identical_calls():
+    ctx = _ctx_with_query(count=3)
+    ctx.append_observation(
+        ToolCall(name="query_data", arguments={"entity": "Membre", "filters": {"nom": {"eq": "X"}}}),
+        ToolResult(status="success", data={"entity": "Membre", "count": 3, "records": [{}, {}, {}]}),
+    )
+    prompt = ctx.build_prompt()
+    assert prompt.count("query_data(entity='Membre'") == 1
+
+
+def test_extract_focus_entity_and_known_entities():
+    ctx = _ctx_with_query(entity="Paroisse", count=5)
+    ctx.append_observation(
+        ToolCall(name="discover_model", arguments={"concept": "Cotisation"}),
+        ToolResult(status="success", data={"concept": "Cotisation"}),
+    )
+    assert extract_focus_entity(ctx) == "Paroisse"
+    known = extract_known_entities(ctx)
+    assert "Paroisse" in known
+    assert "Cotisation" in known
+
+
+class _RecordingAdapter(MockLLMAdapter):
+    def __init__(self, decisions):
+        super().__init__(decisions)
+        self.prompts: list[str] = []
+
+    async def decide(self, prompt, tools_schema=None, system_instruction=None):
+        self.prompts.append(prompt)
+        return await super().decide(prompt, tools_schema, system_instruction)
+
+
+@pytest.mark.asyncio
+async def test_runtime_inherit_session_state_for_follow_up(tool_registry):
+    adapter = _RecordingAdapter([AgentDecision(type="final_answer", content="ok")])
+    runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=adapter)
+    runtime._last_context = _ctx_with_query(entity="Membre", count=2)
+
+    await runtime.process_intent(
+        "et combien en a-t-on au total ?",
+        inherit_session_state=True,
+    )
+    assert "Focus entity from the previous exchange: 'Membre'" in adapter.prompts[0]
+    assert "Membre" in adapter.prompts[0].split("Entities Already Discovered")[1]
+
+
+@pytest.mark.asyncio
+async def test_runtime_without_inherit_has_no_session_context(tool_registry):
+    adapter = _RecordingAdapter([AgentDecision(type="final_answer", content="ok")])
+    runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=adapter)
+    runtime._last_context = _ctx_with_query(entity="Membre", count=2)
+
+    await runtime.process_intent("question sans rapport")
+    assert "Conversation Context" not in adapter.prompts[0]
