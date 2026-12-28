@@ -161,6 +161,8 @@ Résultats de cette tranche : **10 tests ciblés passent**, build de l'image ré
 
 **Critère de sortie :** les scénarios Docker absent, daemon arrêté, permission refusée, environnement compatible sont différenciés ; le plan ne lance aucune mutation.
 
+**État du lot (implémenté) :** package `src/axora/extensions/environment/` avec `models.py` (profils, checks, plan, risques), `detector.py` (OS, architecture, CPU/RAM, disque, contexte conteneurisé, racine projet), `docker/client.py` (CLI, daemon, version Compose, contexte, inventaire des ressources Axora uniquement) et `docker/compose_inspector.py` (validation `compose config` avec extraction assainie : aucun environnement résolu n'est conservé). `planner.py` produit un plan explicite en lecture seule (actions, autorisations, risques, ports occupés) et `report.py` orchestre l'inventaire et le rendu. Commandes ajoutées : `axora install --check` (code de sortie 1 si bloqué) et `axora install --plan [--mysql]`. Couvert par `tests/test_environment_setup.py` (20 tests). Reste à faire : exécution d'un `--check` sur un poste sans Docker et validation du plan par un client non technique.
+
 ### Lot 2 - Bootstrapper et démarrage local
 
 - Fournir une commande/entrée d'installation adaptée au premier OS retenu.

@@ -39,10 +39,14 @@ def test_optional_admin_and_mysql_services_have_no_committed_passwords():
     assert api_mysql["build"]["dockerfile"] == "Dockerfile"
     assert "mysql-agent" in api_mysql["profiles"]
     assert api_mysql["depends_on"]["mysql"]["condition"] == "service_healthy"
+    assert api_mysql["env_file"] == ["${AXORA_INSTALL_ENV_FILE:-.env}"]
     assert api_mysql["environment"]["SEMANTIC_MODEL_PATH"] == "/app/config/semantic.yaml"
     assert api_mysql["volumes"] == [
-        "${AXORA_SEMANTIC_MODEL_HOST_PATH:?Set AXORA_SEMANTIC_MODEL_HOST_PATH to the generated semantic manifest}:/app/config/semantic.yaml:ro"
+        "${AXORA_SEMANTIC_MODEL_HOST_PATH:-./src/axora/semantic/definitions/gestion_paroissiale.yaml}:/app/config/semantic.yaml:ro"
     ]
+    # api-mysql must not require install-only variables: the demo Compose model
+    # has to resolve even when the mysql-agent profile was never provisioned.
+    assert ":?" not in yaml.safe_dump(api_mysql)
 
 
 def test_environment_example_uses_mock_and_contains_no_provider_credentials():

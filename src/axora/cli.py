@@ -182,6 +182,39 @@ def run_mysql_install(args: argparse.Namespace) -> None:
         raise SystemExit(f"Échec installation MySQL : {exc}") from exc
 
 
+def run_install(args: argparse.Namespace) -> None:
+    """Read-only environment inventory (--check) and install plan (--plan)."""
+    from axora.extensions.environment.planner import build_install_plan
+    from axora.extensions.environment.report import (
+        build_environment_report,
+        render_check_report,
+        render_install_plan,
+    )
+
+    publish_progress(
+        _display_progress,
+        phase="installation",
+        status="started",
+        message="Analyse de l'environnement et du projet Axora…",
+    )
+    report = build_environment_report()
+    publish_progress(
+        _display_progress,
+        phase="installation",
+        status="completed",
+        message="Inventaire terminé.",
+    )
+
+    if args.check:
+        print(render_check_report(report))
+        if not report.compatible:
+            raise SystemExit(1)
+        return
+
+    plan = build_install_plan(report, mysql_profile=args.mysql)
+    print(render_install_plan(plan))
+
+
 async def run_cli(model_file: str | None = None):
     from axora.agent.runtime import AgentRuntime
     from axora.config import settings
@@ -325,6 +358,27 @@ def main():
     parser_install.add_argument("--yes", action="store_true", help="Confirm Docker startup and SQL import without prompting")
     parser_install.add_argument("--overwrite", action="store_true", help="Allow replacing an existing manifest file")
 
+    parser_install_env = subparsers.add_parser(
+        "install",
+        help="Inventaire en lecture seule de l'environnement et plan d'installation",
+    )
+    install_mode = parser_install_env.add_mutually_exclusive_group(required=True)
+    install_mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Afficher l'état des prérequis sans rien modifier (code de sortie 1 si bloqué)",
+    )
+    install_mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="Afficher le plan d'installation détaillé sans rien modifier",
+    )
+    parser_install_env.add_argument(
+        "--mysql",
+        action="store_true",
+        help="Inclure le profil MySQL (import de dump et API dédiée) dans le plan",
+    )
+
     # Chat subcommand
     parser_chat = subparsers.add_parser("chat", help="Start conversational agent CLI")
     parser_chat.add_argument("--model-file", "-m", type=str, default="src/axora/semantic/definitions/gestion_paroissiale.yaml", help="Path to semantic model YAML")
@@ -335,6 +389,8 @@ def main():
         run_introspect(args)
     elif args.subcommand == "install-mysql":
         run_mysql_install(args)
+    elif args.subcommand == "install":
+        run_install(args)
     else:
         model_file = getattr(args, "model_file", None)
         asyncio.run(run_cli(model_file))

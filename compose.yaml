@@ -93,15 +93,15 @@ services:
     profiles: ["mysql-agent"]
     restart: unless-stopped
     env_file:
-      - ${AXORA_INSTALL_ENV_FILE:?Set AXORA_INSTALL_ENV_FILE to the protected Axora install environment file}
+      - ${AXORA_INSTALL_ENV_FILE:-.env}
     environment:
-      DATABASE_URL: mysql+aiomysql://axora:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the Axora install environment}@mysql:3306/${AXORA_DATABASE_NAME:?Set AXORA_DATABASE_NAME in the Axora install environment}
+      DATABASE_URL: mysql+aiomysql://axora:${MYSQL_PASSWORD:-}@mysql:3306/${AXORA_DATABASE_NAME:-axora}
       SEMANTIC_MODEL_PATH: /app/config/semantic.yaml
       PYTHONPATH: /app/src
     ports:
       - "127.0.0.1:${API_PORT:-8001}:8000"
     volumes:
-      - ${AXORA_SEMANTIC_MODEL_HOST_PATH:?Set AXORA_SEMANTIC_MODEL_HOST_PATH to the generated semantic manifest}:/app/config/semantic.yaml:ro
+      - ${AXORA_SEMANTIC_MODEL_HOST_PATH:-./src/axora/semantic/definitions/gestion_paroissiale.yaml}:/app/config/semantic.yaml:ro
     depends_on:
       mysql:
         condition: service_healthy
