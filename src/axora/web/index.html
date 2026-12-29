@@ -700,6 +700,17 @@
       }
     }
 
+    function fmtCompactNumber(v) {
+      const n = Number(v);
+      if (!isFinite(n)) return String(v);
+      const abs = Math.abs(n);
+      if (abs >= 1e12) return (n / 1e12).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' T';
+      if (abs >= 1e9) return (n / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' Md';
+      if (abs >= 1e6) return (n / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' M';
+      if (abs >= 1e3) return (n / 1e3).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' k';
+      return n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+    }
+
     function renderEChartsView(el, viewData) {
       if (typeof echarts === 'undefined') {
         el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Bibliothèque de graphiques non chargée.</div>';
@@ -710,6 +721,17 @@
       const series = d.series || [];
       const groups = d.series_groups || [];
       const chart = echarts.init(el, null, { renderer: 'canvas' });
+      const yAxisLabel = { fontSize: 10, formatter: (v) => fmtCompactNumber(v) };
+      const tooltipFmt = (params) => {
+        const list = Array.isArray(params) ? params : [params];
+        const p0 = list[0] || {};
+        const name = p0.axisValue !== undefined ? p0.axisValue : p0.name;
+        const rows = list.map(p => {
+          const v = p.value !== undefined && typeof p.value === 'object' ? p.value[1] : (p.value !== undefined ? p.value : p.data && p.data.value);
+          return `${p.marker || ''}${p.seriesName ? p.seriesName + ' : ' : ''}${fmtCompactNumber(v)}`;
+        });
+        return `${name}<br/>${rows.join('<br/>')}`;
+      };
 
       let option;
       const isPie = chartType === 'pie' || chartType === 'donut';
@@ -717,7 +739,7 @@
 
       if (isPie) {
         option = {
-          tooltip: { trigger: 'item' },
+          tooltip: { trigger: 'item', formatter: (p) => `${p.name}<br/>${p.marker || ''}${fmtCompactNumber(p.value)}` },
           legend: { bottom: 0, textStyle: { fontSize: 11 } },
           series: [{
             type: 'pie',
@@ -734,11 +756,11 @@
           : chartType === 'stacked_bar' ? 'bar'
           : isTimeSeries ? 'line' : 'bar';
         option = {
-          tooltip: { trigger: 'axis' },
+          tooltip: { trigger: 'axis', formatter: tooltipFmt },
           legend: { bottom: 0, textStyle: { fontSize: 11 } },
           grid: { left: 50, right: 20, top: 30, bottom: 40 },
           xAxis: { type: 'category', data: cats, axisLabel: { fontSize: 10, rotate: cats.length > 8 ? 35 : 0 } },
-          yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+          yAxis: { type: 'value', axisLabel: yAxisLabel },
           series: groups.map(g => ({
             name: g.name,
             type: etype,
@@ -752,10 +774,10 @@
       } else {
         const etype = isTimeSeries ? 'line' : 'bar';
         option = {
-          tooltip: { trigger: 'axis' },
+          tooltip: { trigger: 'axis', formatter: tooltipFmt },
           grid: { left: 55, right: 20, top: 30, bottom: 45 },
           xAxis: { type: 'category', data: series.map(s => s.label), axisLabel: { fontSize: 10, rotate: series.length > 8 ? 35 : 0 } },
-          yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+          yAxis: { type: 'value', axisLabel: yAxisLabel },
           series: [{
             type: etype,
             data: series.map(s => ({ value: s.value, itemStyle: { color: s.color } })),

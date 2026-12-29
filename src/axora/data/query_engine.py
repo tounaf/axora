@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,6 +8,16 @@ from axora.semantic.models import EntityDefinition
 from axora.semantic.service import SemanticModelService
 
 logger = logging.getLogger("axora.data.query_engine")
+
+
+def _serialize_value(value: Any) -> Any:
+    """JSON-safe scalar: Decimal → float (sinon '21280446031.86' string),
+    primitives conservés, le reste en str."""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (int, float, bool, type(None))):
+        return value
+    return str(value)
 
 
 class QueryEngine:
@@ -101,7 +112,7 @@ class QueryEngine:
                 col_name = attr_def.column
                 if col_name in row_mapping:
                     val = row_mapping[col_name]
-                    full_record[attr_key] = str(val) if not isinstance(val, (int, float, bool, type(None))) else val
+                    full_record[attr_key] = _serialize_value(val)
 
             # Dynamically enrich record with relationship properties
             await self._enrich_record_with_relationships(session, entity_def, full_record, row_mapping)
@@ -117,7 +128,7 @@ class QueryEngine:
                         col_name = attr_def.column if attr_def else field
                         if col_name in row_mapping:
                             val = row_mapping[col_name]
-                            projected_record[field] = str(val) if not isinstance(val, (int, float, bool, type(None))) else val
+                            projected_record[field] = _serialize_value(val)
                 output.append(projected_record)
             else:
                 output.append(full_record)
@@ -338,7 +349,7 @@ class QueryEngine:
         for row in rows:
             output.append(
                 {
-                    k: (v if isinstance(v, (int, float, bool, type(None))) else str(v))
+                    k: _serialize_value(v)
                     for k, v in row._mapping.items()
                 }
             )
@@ -369,7 +380,16 @@ class QueryEngine:
             if grain == "week":
                 return sa.func.strftime("%Y-W%W", column)
             return sa.func.strftime("%Y-%m-%d", column)
-        return sa.func.date_trunc(grain, column)
+        # Postgres : to_char produit des libellés propres ('2026', '2026-03',
+        # '2026-Q1') au lieu de timestamps '2026-03-01 00:00:00'.
+        formats = {
+            "year": "YYYY",
+            "quarter": 'YYYY"-Q"Q',
+            "month": "YYYY-MM",
+            "week": 'IYYY"-W"IW',
+            "day": "YYYY-MM-DD",
+        }
+        return sa.func.to_char(sa.func.date_trunc(grain, column), formats.get(grain, "YYYY-MM-DD"))
 
     async def _enrich_record_with_relationships(
         self,
