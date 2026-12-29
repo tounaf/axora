@@ -118,6 +118,19 @@ async def test_query_engine_group_by_count(in_memory_db, semantic_service):
 
 
 @pytest.mark.asyncio
+async def test_query_engine_bare_count_total(in_memory_db, semantic_service):
+    """Regression: count sans field ni group_by perdait le FROM (retournait 1)."""
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        results = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            measures=[{"function": "count"}],
+        )
+        assert results == [{"count": 2}]
+
+
+@pytest.mark.asyncio
 async def test_query_engine_group_by_relational_path(in_memory_db, semantic_service):
     engine = QueryEngine(semantic_service)
     async with in_memory_db() as session:

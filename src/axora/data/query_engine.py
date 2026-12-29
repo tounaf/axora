@@ -277,7 +277,13 @@ class QueryEngine:
                 continue
             if fn_name == "count" and not field:
                 label = "count"
-                expr = sa.func.count().label(label)
+                # count(*) sans colonne référencée perd le FROM (SQLAlchemy
+                # déduit les tables des colonnes sélectionnées) → compter la
+                # PK de la table primaire à la place.
+                pk_col = primary_table.c.get(entity_def.storage.id)
+                if pk_col is None:
+                    pk_col = next(iter(primary_table.c))
+                expr = sa.func.count(pk_col).label(label)
             else:
                 if not field:
                     continue
