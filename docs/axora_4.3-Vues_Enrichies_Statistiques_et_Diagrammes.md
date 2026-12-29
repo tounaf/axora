@@ -103,7 +103,35 @@ génère naturellement) — le front se contente de la rendre. Pour les
 graphes libres non-Mermaid, format alternatif `nodes`/`edges` rendu
 par Cytoscape.js (phase ultérieure).
 
-### 3.3 Vues existantes conservées
+### 3.3 Vue grille (`view_type: "grid"` — nouveau)
+
+Rendu **cartes** en grille responsive pour le parcours visuel des
+entités — là où `table` sert l'analyse tabulaire, `grid` sert la
+navigation visuelle :
+
+- *"montre-moi les produits"*, *"liste des élèves"*, *"membres de
+  l'église"* → cartes avec titre, sous-titre, badges, image optionnelle.
+
+Format `data` :
+
+```json
+{
+  "columns": [
+    {"key": "nom", "label": "Nom", "role": "title"},
+    {"key": "classe.nom", "label": "Classe", "role": "subtitle"},
+    {"key": "statut", "label": "Statut", "role": "badge"},
+    {"key": "photo_url", "label": "Photo", "role": "image"}
+  ],
+  "rows": [...]
+}
+```
+
+`role` ∈ `title` | `subtitle` | `badge` | `image` | `meta` — si absent,
+le builder déduit : 1er champ string → title, champs `allowed_values`
+→ badges, URL/image → image. Cartes cliquables plus tard (détail
+record) — phase V2.
+
+### 3.4 Vues existantes conservées
 
 `table`, `metric_cards` inchangés. `render_view` gagne les nouveaux
 `view_type` automatiquement via `ViewRegistry` (aucun changement de
@@ -161,12 +189,17 @@ StaticFiles(directory="src/axora/web"), name="static")`.
    scatter/heatmap ; nouveau `DiagramViewBuilder` (`view_type:
    "diagram"`) qui valide `diagram_type` ∈ {flowchart, er, org,
    sequence, graph} et passe `source`/`nodes`/`edges` tel quel.
-2. **`views/registry.py`** — enregistrer `diagram` (chart existe déjà).
-3. **`agent/loop.py`** — guideline `render_view` enrichie : tableau
+2. **`views/registry.py`** — enregistrer `diagram` et `grid`
+   (chart existe déjà).
+3. **`DynamicGridViewBuilder`** — `view_type: "grid"` : normalise les
+   `columns` avec `role` (title/subtitle/badge/image/meta), déduction
+   automatique si absente, réutilise la logique de typage de
+   `DynamicTableViewBuilder` (label, allowed_values → badge).
+4. **`agent/loop.py`** — guideline `render_view` enrichie : tableau
    de correspondance question → vue ("répartition" → pie/donut,
    "évolution" → line, "organigramme/qui dépend de qui" → diagram
    org/flowchart, "modèle de données" → diagram er).
-4. **Tests** — builders diagram/chart multi-séries, rejet
+5. **Tests** — builders diagram/chart multi-séries, rejet
    `diagram_type` inconnu, rendu `render_view` avec observation_id.
 
 ## 6. Travaux frontend (`index.html`)
@@ -177,17 +210,21 @@ StaticFiles(directory="src/axora/web"), name="static")`.
 2. Helper `renderDiagram(container, payload)` : `mermaid.render()`
    avec `securityLevel: 'strict'`, fallback texte si erreur de syntaxe
    (afficher `source` en `<pre>` + message).
-3. Remplacer les rendus artisanaux `bar`/`pie` par ECharts — les
+3. `renderGrid()` : grille responsive de cartes (role title en
+   gras, subtitle, badges colorés, image optionnelle en tête de carte).
+4. Remplacer les rendus artisanaux `bar`/`pie` par ECharts — les
    formats `data` actuels restent compatibles (series label/value).
-4. Gestion d'erreur : librairie absente → message gracieux
+5. Gestion d'erreur : librairie absente → message gracieux
    "visualisation indisponible" sans casser la carte réponse.
+6. Grille `grid` : CSS grid responsive (1→2→4 colonnes selon écran),
+   badges via `allowed_values`, image `object-cover` si rôle image.
 
 ## 7. Phasage proposé
 
 | Phase | Contenu | Effort |
 |---|---|---|
-| **V1** | Vendor ECharts + Mermaid ; `chart` réel (bar/line/area/pie/donut) ; `diagram` flowchart/er via Mermaid ; guideline agent | M |
-| **V2** | stacked_bar, scatter, heatmap ; diagram sequence/org ; multi-séries | M |
+| **V1** | Vendor ECharts + Mermaid ; `chart` réel (bar/line/area/pie/donut) ; `diagram` flowchart/er via Mermaid ; **`grid` cartes** ; guideline agent | M |
+| **V2** | stacked_bar, scatter, heatmap ; diagram sequence/org ; multi-séries ; cartes grid cliquables (détail record) | M |
 | **V3** | Cytoscape pour graphes libres ; export PNG/SVG ; dashboard multi-vues | L |
 
 V1 suffit à couvrir ~80 % des demandes d'analyse métier.

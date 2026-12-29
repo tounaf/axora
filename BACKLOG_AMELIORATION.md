@@ -499,14 +499,17 @@ implémenté, aucun diagramme.
 - [ ] T11.2 — `DynamicChartViewBuilder` : multi-séries
       (`series_groups`), normalisation scatter/heatmap ;
       `DiagramViewBuilder` (`view_type: "diagram"`, diagram_type
-      flowchart/er/org/sequence/graph, source Mermaid) + enregistrement
+      flowchart/er/org/sequence/graph, source Mermaid) ;
+      `DynamicGridViewBuilder` (`view_type: "grid"`, rôles
+      title/subtitle/badge/image/meta + déduction auto) ; enregistrement
       registry.
 - [ ] T11.3 — Frontend : `renderChart()` ECharts (bar/line/area/pie/
       donut) remplaçant les rendus artisanaux ; `renderDiagram()`
-      mermaid.render avec fallback texte ; erreurs gracieuses.
+      mermaid.render avec fallback texte ; `renderGrid()` cartes
+      responsives ; erreurs gracieuses.
 - [ ] T11.4 — Guideline agent `render_view` : table de correspondance
       question → vue (répartition→pie, évolution→line, organigramme→
-      diagram, modèle→er).
+      diagram, modèle→er, parcours visuel entité→grid, analyse→table).
 - [ ] T11.5 — Tests builders + phase V2 (stacked/scatter/heatmap,
       sequence, Cytoscape graphes libres).
 
