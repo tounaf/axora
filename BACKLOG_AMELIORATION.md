@@ -348,6 +348,107 @@ suivre ce parcours.
 
 ---
 
+## AX-10 — Onboarding "from scratch" : Axora co-construit le modèle (profil 3)
+
+**Contexte** : 3e profil client — **aucune base de données initiale**.
+Axora doit préparer tout l'environnement : base, schéma, manifeste
+sémantique, données de démo, API. Capacité native partiellement existante
+(`install --demo` + `DynamicSchemaMigrator`), mais codée en dur sur le
+manifeste paroissial.
+
+**Cas d'usage client** : gestion des paiements de scolarité. Le client ne
+connaît ni "entité", ni "attribut", ni "table" — il décrit son métier en
+langage naturel ("je veux suivre les paiements des élèves par classe et
+par mois") et Axora doit concevoir le modèle pour lui.
+
+**Spécificité majeure** : pour ce profil, **Axora a le droit de faire
+évoluer le schéma en fonction de l'intention de l'utilisateur** —
+l'utilisateur peut demander "ajoute le suivi des bourses", "il me faut
+aussi les notes", et Axora modifie le schéma (nouvelle entité, nouvel
+attribut, nouvelle relation) de façon contrôlée et réversible.
+
+### Sous-chantiers
+
+#### AX-10a — Outil de conception de modèle (`design_model`)
+
+- [ ] T10a.1 — Nouvel outil agent `design_model` (ou `schema_designer`) :
+      l'agent propose un modèle sémantique (entités, attributs, types,
+      relations) en langage métier, sous forme de manifeste YAML
+      candidate — **jamais exposé brut à l'utilisateur**.
+- [ ] T10a.2 — Validation du manifeste proposé : noms d'entités
+      canoniques, types supportés par `DynamicSchemaMigrator`, relations
+      cohérentes (cibles existantes, cardinalités).
+- [ ] T10a.3 — Boucle d'entretien : l'agent pose des questions de
+      clarification via `ask_user` ("qu'est-ce qui identifie un élève ?",
+      "un paiement peut-il couvrir plusieurs frais ?") avant de figer le
+      modèle — `ask_user` existe déjà, à exploiter.
+- [ ] T10a.4 — Preview utilisateur : résumé en langage métier du modèle
+      proposé ("Je vais créer : Élèves, Classes, Paiements, Frais —
+      chaque paiement référence un élève et un frais") avec confirmation
+      explicite avant toute écriture.
+
+#### AX-10b — Évolution du schéma à l'intention
+
+- [ ] T10b.1 — Outil `evolve_schema` : appliquer un delta de manifeste
+      (nouvelle entité / attribut / relation) via `DynamicSchemaMigrator`
+      — migration additive uniquement (pas de suppression destructive
+      sans confirmation dédiée).
+- [ ] T10b.2 — Détection d'intention : guideline prompt — quand
+      l'utilisateur demande une capacité absente du modèle ("je veux
+      aussi suivre les retards de paiement"), l'agent propose
+      `evolve_schema` au lieu de répondre "information non suivie".
+- [ ] T10b.3 — Versioning du manifeste : chaque évolution = nouvelle
+      version (`v1.0 → v1.1`), sauvegarde de la précédente, rollback
+      possible ; le schéma DB suit via la migration.
+- [ ] T10b.4 — Garde-fous : évolution uniquement sur les bases du profil
+      3 (ou flag `schema_evolution_enabled`) ; jamais sur les profils
+      dump/Base existante sans opt-in explicite ; log d'audit de chaque
+      changement.
+
+#### AX-10c — Bootstrap from scratch bout en bout
+
+- [ ] T10c.1 — `install --from-scratch` (ou `axora onboard`) : crée la
+      base PostgreSQL (serveur requis, comme `install-postgres`), applique
+      le manifeste co-construit via `DynamicSchemaMigrator`, écrit le
+      fichier env API (réutiliser `postgres_install.py`).
+- [ ] T10c.2 — Seed de démonstration **générique** : générer des données
+      cohérentes avec le modèle (FK respectées, volumes réalistes) —
+      généraliser ce qui existe pour la démo paroissiale.
+- [ ] T10c.3 — Enchaînement : onboard → premier chat de cadrage →
+      modèle → schéma → seed → API prête. L'utilisateur atterrit sur un
+      agent qui connaît déjà son métier.
+- [ ] T10c.4 — Réutiliser `install --demo` existant comme base de code
+      (schema inspection, diff, approbation) — ne pas dupliquer.
+
+#### AX-10d — UX conversationnelle
+
+- [ ] T10d.1 — Langage 100% métier : l'agent ne dit jamais "table",
+      "colonne", "clé étrangère" — il dit "élèves", "paiements", "classes".
+      Le modèle sémantique porte le vocabulaire (déjà le principe AX-01
+      généralisé `d051dad`).
+- [ ] T10d.2 — Confirmation humaine avant écriture de schéma : résumé
+      métier + liste des changements ("je vais ajouter l'entité
+      Boursiers avec 4 champs") → l'utilisateur valide en langage naturel.
+- [ ] T10d.3 — Documenter dans `docs/` le parcours "nouveau client sans
+      base" une fois implémenté.
+
+### Fichiers concernés (probables)
+
+- `src/axora/tools/` : nouveaux `design_model.py`, `evolve_schema.py`
+- `src/axora/setup/postgres_install.py` : mode from-scratch
+- `src/axora/setup/demo_install.py` : généraliser seed/migration
+- `src/axora/semantic/` : versioning manifeste
+- `src/axora/data/` : DynamicSchemaMigrator (existant, à réutiliser)
+
+### Statut global
+
+**[ ] à faire** — documenté le 2026-12-29, aucun code commencé.
+Priorité suggérée : AX-10c.1 (bootstrap) en premier pour avoir une base
+vivante, puis AX-10a (design_model) pour la co-construction, AX-10b
+(évolution) ensuite une fois le modèle initial stable.
+
+---
+
 ## Ordre suggéré
 
 1. **AX-01** render_view déterministe — impact immédiat, purement backend.
