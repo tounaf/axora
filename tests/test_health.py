@@ -9,7 +9,10 @@ client = TestClient(app)
 def test_health_check():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "axora"}
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["service"] == "axora"
+    assert "auth_required" in body
 
 
 def test_readiness_check_when_database_is_available(monkeypatch):
@@ -46,7 +49,11 @@ def test_readiness_check_when_database_is_unavailable(monkeypatch):
 def test_root():
     response = client.get("/")
     assert response.status_code == 200
-    assert response.json()["name"] == "Axora"
+    ctype = response.headers.get("content-type", "")
+    if "text/html" in ctype:
+        assert "Axora" in response.text
+    else:
+        assert response.json()["name"] == "Axora"
 
 
 def test_ui_dashboard_endpoint():

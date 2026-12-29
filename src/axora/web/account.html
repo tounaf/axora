@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Axora — Mon compte</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space_Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#07070c;--panel:#0d0d15;--line:rgba(255,255,255,.08)}
+  body{background:var(--bg);color:#e7e7ef;font-family:'Inter',system-ui,sans-serif}
+  .font-display{font-family:'Space Grotesk','Inter',sans-serif}
+  .orb{position:absolute;border-radius:9999px;filter:blur(100px);opacity:.4}
+  .glass{background:linear-gradient(160deg,rgba(255,255,255,.055),rgba(255,255,255,.015));border:1px solid var(--line);backdrop-filter:blur(14px)}
+  .grad-text{background:linear-gradient(100deg,#a5b4fc,#67e8f9,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .btn-primary{background:linear-gradient(100deg,#6366f1,#8b5cf6 55%,#22d3ee)}
+  table{width:100%;border-collapse:collapse;font-size:.82rem}
+  th{text-align:left;color:#64748b;font-weight:500;padding:.6rem .8rem;border-bottom:1px solid var(--line);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em}
+  td{padding:.6rem .8rem;border-bottom:1px solid rgba(255,255,255,.04);color:#cbd5e1}
+  .badge{font-size:.68rem;font-weight:600;padding:.2rem .6rem;border-radius:99px}
+</style>
+</head>
+<body class="min-h-screen antialiased relative">
+<div class="orb w-[500px] h-[500px] -top-40 -right-40" style="background:radial-gradient(circle,#6366f1,transparent 65%)"></div>
+<div class="orb w-[400px] h-[400px] bottom-0 -left-40" style="background:radial-gradient(circle,#22d3ee,transparent 65%)"></div>
+
+<!-- NAV -->
+<nav class="relative z-10 max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+  <a href="/" class="flex items-center gap-2.5">
+    <span class="w-8 h-8 rounded-xl grid place-items-center font-display font-bold text-white text-sm" style="background:linear-gradient(135deg,#6366f1,#22d3ee)">A</span>
+    <span class="font-display font-bold text-lg">AXORA</span>
+  </a>
+  <div class="flex items-center gap-4 text-sm">
+    <a href="/ui" class="text-slate-300 hover:text-white transition">Assistant</a>
+    <button onclick="logout()" class="btn-ghost border border-white/10 text-slate-300 hover:text-white px-4 py-2 rounded-xl transition">Déconnexion</button>
+  </div>
+</nav>
+
+<main class="relative z-10 max-w-6xl mx-auto px-6 py-12">
+  <div id="loading" class="text-center text-slate-400 py-24">Chargement…</div>
+
+  <div id="content" class="hidden space-y-8">
+    <!-- Header -->
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="font-display text-3xl font-bold">Bonjour, <span id="displayName" class="grad-text"></span></h1>
+        <p class="text-slate-400 text-sm mt-1" id="email"></p>
+      </div>
+      <a href="/ui" class="btn-primary text-white font-semibold px-6 py-3 rounded-xl">Ouvrir l'assistant →</a>
+    </div>
+
+    <!-- Solde + plan -->
+    <div class="grid md:grid-cols-3 gap-5">
+      <div class="glass rounded-3xl p-7">
+        <div class="text-xs text-slate-400 uppercase tracking-wider mb-3">Solde de crédits</div>
+        <div class="font-display text-5xl font-bold" id="balance">—</div>
+        <div class="mt-4 h-2 rounded-full bg-white/5 overflow-hidden">
+          <div id="balanceBar" class="h-full rounded-full transition-all duration-700" style="width:0%;background:linear-gradient(90deg,#6366f1,#22d3ee)"></div>
+        </div>
+        <div class="text-xs text-slate-500 mt-2">1 message = 1 crédit · 500 offerts à l'essai</div>
+      </div>
+      <div class="glass rounded-3xl p-7">
+        <div class="text-xs text-slate-400 uppercase tracking-wider mb-3">Abonnement</div>
+        <div class="font-display text-3xl font-bold capitalize" id="plan">—</div>
+        <div class="text-sm text-slate-400 mt-2" id="planDetail"></div>
+        <span id="planBadge" class="badge mt-4 inline-block bg-indigo-500/20 text-indigo-300 border border-indigo-400/30"></span>
+      </div>
+      <div class="glass rounded-3xl p-7">
+        <div class="text-xs text-slate-400 uppercase tracking-wider mb-3">Recharger</div>
+        <p class="text-sm text-slate-400 leading-relaxed mb-4">Les recharges manuelles sont disponibles — contactez le support ou votre administrateur avec votre référence de paiement.</p>
+        <div class="text-xs text-slate-500 font-mono">Réf. compte : <span id="accountId" class="text-slate-300"></span></div>
+      </div>
+    </div>
+
+    <!-- Usage -->
+    <div class="glass rounded-3xl overflow-hidden">
+      <div class="px-7 py-5 border-b border-white/5 flex items-center justify-between">
+        <h2 class="font-display font-semibold text-lg">Activité récente</h2>
+        <span class="text-xs text-slate-500" id="usageCount"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Date</th><th>Conversation</th><th>Modèle</th><th>Itérations</th><th class="text-right">Crédits</th></tr></thead>
+          <tbody id="usageBody"><tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune activité</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Ledger -->
+    <div class="glass rounded-3xl overflow-hidden">
+      <div class="px-7 py-5 border-b border-white/5"><h2 class="font-display font-semibold text-lg">Historique des crédits</h2></div>
+      <div class="overflow-x-auto">
+        <table>
+          <thead><tr><th>Date</th><th>Motif</th><th>Référence</th><th class="text-right">Delta</th><th class="text-right">Solde</th></tr></thead>
+          <tbody id="ledgerBody"><tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune écriture</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+async function api(path) {
+  const r = await fetch(path, { credentials: 'same-origin' });
+  if (r.status === 401) { location.href = '/ui'; throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function fmtDate(iso) { return iso ? new Date(iso).toLocaleString('fr-FR', { day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit' }) : '—'; }
+
+async function load() {
+  try {
+    const [summary, activity] = await Promise.all([
+      api('/account/summary'),
+      api('/account/usage?limit=50'),
+    ]);
+    const acc = summary.account;
+    $('displayName').textContent = acc.display_name || acc.email;
+    $('email').textContent = acc.email;
+    $('accountId').textContent = acc.id.slice(0, 8) + '…';
+    $('balance').textContent = summary.balance.toLocaleString('fr-FR');
+    $('balanceBar').style.width = Math.min(100, summary.balance / 5) + '%';
+
+    const sub = summary.subscription || {};
+    $('plan').textContent = sub.plan || 'trial';
+    $('planBadge').textContent = sub.status === 'active' ? 'Actif' : (sub.status || '—');
+    $('planDetail').textContent = sub.trial_ends_at
+      ? `Essai jusqu'au ${new Date(sub.trial_ends_at).toLocaleDateString('fr-FR')}`
+      : '';
+
+    const usage = activity.events || [];
+    $('usageCount').textContent = usage.length + ' événement(s)';
+    $('usageBody').innerHTML = usage.length ? usage.map(e => `
+      <tr><td class="whitespace-nowrap">${fmtDate(e.created_at)}</td>
+      <td class="font-mono text-xs">${(e.conversation_id||'—').slice(0,8)}…</td>
+      <td>${e.model || '—'}</td><td>${e.iterations ?? '—'}</td>
+      <td class="text-right font-semibold text-cyan-300">−${e.credits_charged}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune activité</td></tr>';
+
+    const ledger = activity.ledger || [];
+    $('ledgerBody').innerHTML = ledger.length ? ledger.map(l => `
+      <tr><td class="whitespace-nowrap">${fmtDate(l.created_at)}</td>
+      <td><span class="badge ${l.delta>0?'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30':'bg-rose-500/15 text-rose-300 border border-rose-400/30'}">${l.reason}</span></td>
+      <td class="font-mono text-xs text-slate-500">${l.ref_id || '—'}</td>
+      <td class="text-right font-semibold ${l.delta>0?'text-emerald-300':'text-rose-300'}">${l.delta>0?'+':''}${l.delta}</td>
+      <td class="text-right text-slate-400">${l.balance_after}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune écriture</td></tr>';
+
+    $('loading').classList.add('hidden');
+    $('content').classList.remove('hidden');
+  } catch (e) { /* redirect géré dans api() */ }
+}
+
+async function logout() {
+  await fetch('/auth/logout', { method:'POST', credentials:'same-origin' });
+  location.href = '/';
+}
+
+load();
+</script>
+</body>
+</html>

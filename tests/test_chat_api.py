@@ -8,7 +8,10 @@ client = TestClient(app)
 def test_health_check_endpoint():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "axora"}
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["service"] == "axora"
+    assert "auth_required" in body
 
 
 def test_post_chat_message_new_conversation():

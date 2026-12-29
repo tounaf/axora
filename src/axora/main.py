@@ -56,9 +56,15 @@ async def _init_control_plane() -> None:
 
 
 @app.get("/health", tags=["Health"])
-async def health_check() -> dict[str, str]:
+async def health_check() -> dict[str, object]:
     """Report whether the API process is responding."""
-    return {"status": "ok", "service": "axora"}
+    from axora.config import settings
+
+    return {
+        "status": "ok",
+        "service": "axora",
+        "auth_required": settings.AUTH_REQUIRED,
+    }
 
 
 async def _database_is_ready() -> bool:
@@ -168,13 +174,28 @@ async def components_check() -> dict[str, object]:
     }
 
 
+LANDING_PATH = Path("src/axora/web/landing.html")
+ACCOUNT_PATH = Path("src/axora/web/account.html")
+
+
 @app.get("/", tags=["Root"])
-async def root() -> dict[str, str]:
+async def root():
+    """Product landing page."""
+    if LANDING_PATH.is_file():
+        return FileResponse(LANDING_PATH)
     return {
         "name": "Axora",
         "message": "From intent to action.",
         "status": "running",
     }
+
+
+@app.get("/account", tags=["UI Dashboard"])
+async def serve_account():
+    """Serves the account/billing page."""
+    if ACCOUNT_PATH.is_file():
+        return FileResponse(ACCOUNT_PATH)
+    raise HTTPException(status_code=404, detail="account page unavailable")
 
 
 @app.get("/ui", tags=["UI Dashboard"])

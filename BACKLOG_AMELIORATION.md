@@ -530,38 +530,40 @@ injectées — chaque domaine extractible en service HTTP sans casser le reste).
 
 #### P0 — Identité & multi-tenant
 
-- [ ] T12.1 — `auth/` : Account (control_plane.db), bcrypt, JWT session,
+- [x] T12.1 — `auth/` : Account (control_plane.db), bcrypt, JWT session,
       `IdentityProvider` (port). Signup/login/logout/me.
-- [ ] T12.2 — `tenants/` : `TenantResolver` (account_id → session_factory,
+- [x] T12.2 — `tenants/` : `TenantResolver` (account_id → session_factory,
       cache engines) + `TenantProvisioner` (crée DB + manifest via la
       machinerie install existante). Base par tenant, isolation totale.
-- [ ] T12.3 — Refactor injection : `routes.py`/`runtime.py` résolvent
+- [x] T12.3 — Refactor injection : `routes.py`/`runtime.py` résolvent
       `current_account` + session tenant par requête (fini le
       `session_factory` global unique pour les routes métier).
-- [ ] T12.4 — Cloisonner `observation_store` + conversations par
+- [x] T12.4 — Cloisonner `observation_store` + conversations par
       `account_id` (aujourd'hui global en mémoire → fuite inter-clients).
-- [ ] T12.5 — Middleware auth : `/chat*` `/account` `/admin/*` protégés ;
+- [x] T12.5 — Middleware auth : `/chat*` `/account` `/admin/*` protégés ;
       `/` vitrine + `/health` publics. Tests d'isolation 2 comptes.
 
 #### P1 — Billing V1
 
-- [ ] T12.6 — `billing/models.py` : Subscription (trial/standard/pro),
+- [x] T12.6 — `billing/models.py` : Subscription (trial/standard/pro),
       CreditLedger append-only (balance_after figé), UsageEvent
       (model + tokens_exact requis).
-- [ ] T12.7 — `CreditGate` (port) + `metering.py` : encapsule l'appel LLM
+- [~] T12.7 — `CreditGate` (port) + `metering.py` : encapsule l'appel LLM
       dans la boucle agent, débite par tokens réels, refuse si solde
-      insuffisant avant l'appel.
-- [ ] T12.8 — `/account` : solde, usage paginé, historique ledger.
-- [ ] T12.9 — `/admin` : liste comptes, recharge manuelle crédits,
+      insuffisant avant l'appel. **Partiel** : débit forfaitaire
+      `CREDITS_PER_MESSAGE`=1/message implémenté ; metering
+      tokens réel à affiner (usage_events stocke model+iterations).
+- [x] T12.8 — `/account` : solde, usage paginé, historique ledger.
+- [x] T12.9 — `/admin` : liste comptes, recharge manuelle crédits,
       changement plan (role=admin).
-- [ ] T12.10 — Essai : 500 crédits bootstrap, `trial_ends_at`, politique
+- [x] T12.10 — Essai : 500 crédits bootstrap, `trial_ends_at`, politique
       de blocage à l'expiration (lecture seule vs coupure — à trancher).
 
 #### P2 — Vitrine & compte
 
-- [ ] T12.11 — `web/landing.html` sur `/` : features, tarifs, CTA
+- [x] T12.11 — `web/landing.html` sur `/` : features, tarifs, CTA
       inscription (statique, zéro build).
-- [ ] T12.12 — Page `/account` complète : jauge crédits, graphe usage,
+- [x] T12.12 — Page `/account` complète : jauge crédits, graphe usage,
       recharge (en attendant P3 : instructions virement).
 
 #### P3 — Paiements automatiques

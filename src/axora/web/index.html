@@ -137,12 +137,14 @@
           <span>Domaine : <strong class="font-semibold text-slate-900" id="modelNameLabel">Modèle métier</strong></span>
         </button>
       </div>
-      <div class="flex items-center space-x-4">
-        <div class="flex items-center space-x-2 pl-2 cursor-pointer group">
-          <div class="w-7 h-7 rounded-full bg-[#0b3b82] text-white flex items-center justify-center text-xs font-bold ring-2 ring-blue-100">
-            JD
-          </div>
-          <span class="text-xs font-medium text-slate-700 group-hover:text-slate-900">Jean Dupont</span>
+      <div class="flex items-center space-x-4" id="accountArea">
+        <a href="/account" id="creditChip" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition" title="Solde de crédits">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span id="creditBalance">—</span>
+        </a>
+        <div class="flex items-center space-x-2 pl-2 cursor-pointer group" id="userChip" title="Mon compte">
+          <div class="w-7 h-7 rounded-full bg-[#0b3b82] text-white flex items-center justify-center text-xs font-bold ring-2 ring-blue-100" id="userInitials">A</div>
+          <span class="text-xs font-medium text-slate-700 group-hover:text-slate-900" id="userName">Compte</span>
         </div>
       </div>
     </header>
@@ -338,7 +340,11 @@
       });
     }
 
-    document.addEventListener('DOMContentLoaded', loadModelInfo);
+    document.addEventListener('DOMContentLoaded', async () => {
+      await initAuth();
+      if (authRequired && document.getElementById('authModal').classList.contains('hidden') === false) return;
+      loadModelInfo();
+    });
 
     function sendQuickMessage(text) {
       document.getElementById('chatInput').value = text;
@@ -368,6 +374,10 @@
         });
 
         if (!resp.ok) {
+          if (resp.status === 401 && authRequired) { showAuthModal(); return; }
+          if (resp.status === 402) {
+            throw new Error("Crédits épuisés — rechargez votre solde depuis la page Compte.");
+          }
           const detail = await resp.text();
           throw new Error(detail || `La requête a échoué (${resp.status}).`);
         }
@@ -393,6 +403,7 @@
           if (eventType === 'completed' && payload && typeof payload.response === 'string') {
             finalData = payload;
             if (payload.conversation_id) activeConversationId = payload.conversation_id;
+            if (authRequired) populateAccount();
             setLoadingStatus(loadingId, 'Réponse prête.');
             return;
           }
@@ -823,6 +834,117 @@
     function escapeHtml(str) {
       return String(str ?? '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
+
+    // ================= Auth / Compte =================
+    let authRequired = false;
+
+    function showAuthModal() {
+      document.getElementById('authModal').classList.remove('hidden');
+    }
+    function hideAuthModal() {
+      document.getElementById('authModal').classList.add('hidden');
+    }
+
+    function switchAuthTab(mode) {
+      document.getElementById('loginForm').classList.toggle('hidden', mode !== 'login');
+      document.getElementById('signupForm').classList.toggle('hidden', mode !== 'signup');
+      document.getElementById('tabLogin').className = 'flex-1 py-2 text-sm font-semibold rounded-lg transition ' + (mode === 'login' ? 'bg-white text-slate-900 shadow' : 'text-slate-400 hover:text-slate-200');
+      document.getElementById('tabSignup').className = 'flex-1 py-2 text-sm font-semibold rounded-lg transition ' + (mode === 'signup' ? 'bg-white text-slate-900 shadow' : 'text-slate-400 hover:text-slate-200');
+      document.getElementById('authError').classList.add('hidden');
+    }
+
+    async function submitAuth(mode) {
+      const email = document.getElementById(mode === 'login' ? 'loginEmail' : 'signupEmail').value.trim();
+      const password = document.getElementById(mode === 'login' ? 'loginPassword' : 'signupPassword').value;
+      const errEl = document.getElementById('authError');
+      const body = { email, password };
+      if (mode === 'signup') {
+        const dn = document.getElementById('signupName').value.trim();
+        if (dn) body.display_name = dn;
+      }
+      try {
+        const resp = await fetch('/auth/' + mode, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || 'Échec de la connexion.');
+        hideAuthModal();
+        location.reload();
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    async function populateAccount() {
+      try {
+        const me = await fetch('/auth/me', { credentials: 'same-origin' });
+        if (!me.ok) return;
+        const acc = await me.json();
+        const name = acc.display_name || acc.email.split('@')[0];
+        document.getElementById('userName').textContent = name;
+        document.getElementById('userInitials').textContent = name.slice(0, 2).toUpperCase();
+        document.getElementById('userChip').onclick = () => { location.href = '/account'; };
+        try {
+          const sum = await fetch('/account/summary', { credentials: 'same-origin' });
+          if (sum.ok) {
+            const s = await sum.json();
+            const chip = document.getElementById('creditChip');
+            document.getElementById('creditBalance').textContent = s.balance.toLocaleString('fr-FR');
+            chip.classList.remove('hidden');
+            chip.classList.add('inline-flex');
+            if (s.balance <= 10) chip.classList.add('!bg-red-50', '!text-red-600', '!border-red-200');
+          }
+        } catch (_) {}
+      } catch (_) {}
+    }
+
+    async function initAuth() {
+      try {
+        const h = await fetch('/health');
+        const hj = await h.json();
+        authRequired = !!hj.auth_required;
+      } catch (_) { authRequired = false; }
+      if (!authRequired) return;
+      const me = await fetch('/auth/me', { credentials: 'same-origin' });
+      if (!me.ok) { showAuthModal(); return; }
+      populateAccount();
+    }
+
+    document.getElementById('userChip').onclick = () => { location.href = '/account'; };
   </script>
+
+  <!-- Auth modal (SaaS mode) -->
+  <div id="authModal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden">
+      <div class="px-8 pt-8 pb-4 text-center">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-blue-600 to-sky-400 flex items-center justify-center shadow-lg shadow-blue-500/30 mb-4">
+          <span class="text-white font-bold text-lg">A</span>
+        </div>
+        <h2 class="text-xl font-bold text-slate-900">Bienvenue sur Axora</h2>
+        <p class="text-sm text-slate-500 mt-1">Votre assistant métier — 500 crédits offerts</p>
+      </div>
+      <div class="px-8 pb-8">
+        <div class="flex bg-slate-100 rounded-xl p-1 mb-6">
+          <button id="tabLogin" onclick="switchAuthTab('login')" class="flex-1 py-2 text-sm font-semibold rounded-lg transition bg-white text-slate-900 shadow">Connexion</button>
+          <button id="tabSignup" onclick="switchAuthTab('signup')" class="flex-1 py-2 text-sm font-semibold rounded-lg transition text-slate-400 hover:text-slate-200">Créer un compte</button>
+        </div>
+        <div id="loginForm" class="space-y-3">
+          <input id="loginEmail" type="email" placeholder="Email" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+          <input id="loginPassword" type="password" placeholder="Mot de passe" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" onkeydown="if(event.key==='Enter')submitAuth('login')"/>
+          <button onclick="submitAuth('login')" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">Se connecter</button>
+        </div>
+        <div id="signupForm" class="hidden space-y-3">
+          <input id="signupEmail" type="email" placeholder="Email" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+          <input id="signupPassword" type="password" placeholder="Mot de passe (min. 8 caractères)" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+          <input id="signupName" type="text" placeholder="Nom d'affichage (optionnel)" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+          <button onclick="submitAuth('signup')" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:opacity-90 text-white text-sm font-semibold transition">Créer mon espace — 500 crédits offerts</button>
+        </div>
+        <p id="authError" class="hidden mt-4 text-sm text-red-600 text-center"></p>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
