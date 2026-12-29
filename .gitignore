@@ -19,3 +19,5 @@ manifest/ventes_ax*.yaml
 # Artefacts onboarding live
 scolarite_manifest*.yaml
 model.yaml
+data/tenants/
+axora_control.db
