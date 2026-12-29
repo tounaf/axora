@@ -307,6 +307,14 @@ en CI ou script local.
       4. Prochaine baseline : relancer avec `--delay 120` ou quota payant,
          et église (:8001) séquentiellement (quota partagé).
 
+- [x] T8.5 — **Baseline payante exécutée** (2026-12-29, :8015,
+      gemini-3.5-flash, tier payant Google AI Studio) : **12/12 PASS**
+      en 335s. Cause racine des échecs précédents identifiée et corrigée :
+      `func.count()` sans field perdait le FROM SQL (count=1 partout) —
+      fix `ba95f85`. pos-04 (CA) passe aussi : le modèle payant choisit
+      le bon agrégat. Reste à faire : baseline église (:8001) et
+      régression flash-lite pour mesurer l'écart modèle.
+
 ---
 
 ## AX-09 — Parcours d'installation PostgreSQL dédié
