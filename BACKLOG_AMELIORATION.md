@@ -416,12 +416,17 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
       confirmation `--yes`/`--plan` comme le mode dump.
       **Testé** : manifeste `gestion_scolarite` (4 entités) → base
       `scolarite_ax10` → 4 tables avec FK → API :8014 OK.
-- [ ] T10c.2 — Seed de démonstration **générique** : générer des données
-      cohérentes avec le modèle (FK respectées, volumes réalistes) —
-      généraliser ce qui existe pour la démo paroissiale.
-- [ ] T10c.3 — Enchaînement : onboard → premier chat de cadrage →
-      modèle → schéma → seed → API prête. L'utilisateur atterrit sur un
-      agent qui connaît déjà son métier.
+- [x] T10c.2 — `data/generic_seed.py` : `seed_model()` générique —
+      valeurs plausibles par type, ordre topologique (Kahn) pour les FK
+      many-to-one, skip des tables non vides. `install-postgres
+      --from-scratch --seed [--seed-per-entity N]`. **Testé** :
+      scolarite_seed2 → 16 enregistrements, FK 4/4 remplies (bug colonnes
+      FK hors attributs corrigé).
+- [!] T10c.3 — Enchaînement : la chaîne existe en étapes
+      (chat `design_model` → `save_path` → `install-postgres
+      --from-scratch --seed`) mais pas de commande one-shot `axora
+      onboard` — dépend de la qualité LLM (AX-02) et de l'UX (AX-10d)
+      pour être utile ; à faire quand le modèle costaud sera dispo.
 - [ ] T10c.4 — Réutiliser `install --demo` existant comme base de code
       (schema inspection, diff, approbation) — ne pas dupliquer.
 

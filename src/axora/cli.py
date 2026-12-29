@@ -284,6 +284,8 @@ def run_postgres_install(args: argparse.Namespace) -> None:
                 llm_model=args.llm_model,
                 llm_api_key=args.llm_key,
                 llm_base_url=args.llm_base_url,
+                seed=args.seed,
+                seed_per_entity=args.seed_per_entity,
                 progress_callback=_display_progress,
             )
         else:
@@ -799,6 +801,8 @@ def main():
     parser_install_pg.add_argument("--api-port", type=int, default=8000, help="Port announced for the API (default: 8000)")
     parser_install_pg.add_argument("--state-dir", help="Directory for protected local installation state")
     parser_install_pg.add_argument("--import-timeout", type=int, default=1800, help="SQL import timeout in seconds")
+    parser_install_pg.add_argument("--seed", action="store_true", help="AX-10 : générer des données de démonstration cohérentes avec le manifeste (from-scratch, base vide)")
+    parser_install_pg.add_argument("--seed-per-entity", type=int, default=5, help="Enregistrements par entité pour --seed (défaut : 5)")
     parser_install_pg.add_argument("--plan", action="store_true", help="Validate and show the plan without changes")
     parser_install_pg.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
     parser_install_pg.add_argument("--overwrite", action="store_true", help="Allow replacing an existing manifest file")

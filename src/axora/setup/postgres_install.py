@@ -262,6 +262,8 @@ def install_schema_from_scratch(
     llm_model: str | None = None,
     llm_api_key: str | None = None,
     llm_base_url: str | None = None,
+    seed: bool = False,
+    seed_per_entity: int = 5,
     progress_callback: ProgressCallback | None = None,
 ) -> PostgresInstallResult:
     """AX-10c.1 — Profil 3 : aucune base initiale.
@@ -306,6 +308,23 @@ def install_schema_from_scratch(
             await engine.dispose()
 
     actions = asyncio.run(_migrate())
+
+    if seed:
+        async def _seed() -> dict[str, int]:
+            from sqlalchemy.ext.asyncio import AsyncSession
+            from axora.data.generic_seed import seed_model
+            engine = create_async_engine(database_url)
+            try:
+                async with AsyncSession(engine) as session:
+                    counts = await seed_model(session, semantic_service, per_entity=seed_per_entity)
+                    await session.commit()
+                    return counts
+            finally:
+                await engine.dispose()
+
+        seed_counts = asyncio.run(_seed())
+        publish_progress(progress_callback, phase="installation", status="completed",
+                         message=f"Seed démo : {sum(seed_counts.values())} enregistrement(s).")
     publish_progress(progress_callback, phase="installation", status="completed",
                      message=(
                          f"Schéma appliqué : {len(actions['created_tables'])} table(s) créée(s), "
