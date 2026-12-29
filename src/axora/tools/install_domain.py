@@ -57,7 +57,10 @@ class InstallDomainTool:
                 },
                 "seed": {
                     "type": "boolean",
-                    "description": "Load demo records so the user can explore immediately (default true).",
+                    "description": (
+                        "Load demo records (default false — real clients should "
+                        "start empty; set true only for demonstrations)."
+                    ),
                 },
                 "seed_per_entity": {
                     "type": "integer",
@@ -120,7 +123,7 @@ class InstallDomainTool:
                               message=f"La création du stockage a échoué : {exc}")
 
         seeded = 0
-        if arguments.get("seed", True):
+        if arguments.get("seed", False):
             if self._session_factory is None:
                 return ToolResult(
                     status="error", error_code="NO_SESSION_FACTORY",
