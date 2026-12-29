@@ -518,6 +518,67 @@ implémenté, aucun diagramme.
 
 ---
 
+## AX-12 — Plateforme SaaS : identité, billing, vitrine
+
+**Spec complète** : `docs/axora_4.4-Plateforme_SaaS_Identite_Billing_et_Presentation.md`
+
+**Décisions** : SaaS hébergé · paiement manuel V1 · tout dans `axora/` ·
+modularité extractible (ports/adapters, routers minces, dépendances
+injectées — chaque domaine extractible en service HTTP sans casser le reste).
+
+### Tâches
+
+#### P0 — Identité & multi-tenant
+
+- [ ] T12.1 — `auth/` : Account (control_plane.db), bcrypt, JWT session,
+      `IdentityProvider` (port). Signup/login/logout/me.
+- [ ] T12.2 — `tenants/` : `TenantResolver` (account_id → session_factory,
+      cache engines) + `TenantProvisioner` (crée DB + manifest via la
+      machinerie install existante). Base par tenant, isolation totale.
+- [ ] T12.3 — Refactor injection : `routes.py`/`runtime.py` résolvent
+      `current_account` + session tenant par requête (fini le
+      `session_factory` global unique pour les routes métier).
+- [ ] T12.4 — Cloisonner `observation_store` + conversations par
+      `account_id` (aujourd'hui global en mémoire → fuite inter-clients).
+- [ ] T12.5 — Middleware auth : `/chat*` `/account` `/admin/*` protégés ;
+      `/` vitrine + `/health` publics. Tests d'isolation 2 comptes.
+
+#### P1 — Billing V1
+
+- [ ] T12.6 — `billing/models.py` : Subscription (trial/standard/pro),
+      CreditLedger append-only (balance_after figé), UsageEvent
+      (model + tokens_exact requis).
+- [ ] T12.7 — `CreditGate` (port) + `metering.py` : encapsule l'appel LLM
+      dans la boucle agent, débite par tokens réels, refuse si solde
+      insuffisant avant l'appel.
+- [ ] T12.8 — `/account` : solde, usage paginé, historique ledger.
+- [ ] T12.9 — `/admin` : liste comptes, recharge manuelle crédits,
+      changement plan (role=admin).
+- [ ] T12.10 — Essai : 500 crédits bootstrap, `trial_ends_at`, politique
+      de blocage à l'expiration (lecture seule vs coupure — à trancher).
+
+#### P2 — Vitrine & compte
+
+- [ ] T12.11 — `web/landing.html` sur `/` : features, tarifs, CTA
+      inscription (statique, zéro build).
+- [ ] T12.12 — Page `/account` complète : jauge crédits, graphe usage,
+      recharge (en attendant P3 : instructions virement).
+
+#### P3 — Paiements automatiques
+
+- [ ] T12.13 — Port `PaymentProvider` (create_checkout, webhook,
+      verify) — jamais d'appel PSP direct depuis billing.
+- [ ] T12.14 — Impl FedaPay (Mobile Money MG) puis Stripe ;
+      webhook → `credit_ledger(+N, reason=payment)`.
+
+#### Transverse
+
+- [ ] T12.15 — RGPD : suppression compte = drop DB tenant + purge
+      control_plane ; anonymisation usage_events.
+- [ ] T12.16 — Doc utilisateur parcours SaaS (suite de T10d.3).
+
+---
+
 ## Ordre suggéré
 
 1. **AX-01** render_view déterministe — impact immédiat, purement backend.
