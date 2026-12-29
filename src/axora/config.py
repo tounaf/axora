@@ -58,5 +58,18 @@ class Settings(BaseSettings):
     # sur opt-in explicite — jamais sur les dumps clients par défaut.
     SCHEMA_EVOLUTION_ENABLED: bool = False
 
+    # AX-12 — Plateforme SaaS : identité, billing, multi-tenant
+    # Control-plane DB (comptes/crédits) — jamais les données métier.
+    CONTROL_PLANE_DATABASE_URL: str = "sqlite+aiosqlite:///./axora_control.db"
+    # Secret de signature JWT — À surcharger en production (env).
+    AUTH_SECRET_KEY: str = "axora-dev-secret-change-me"
+    AUTH_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 7  # 7 jours
+    # Si false : mode legacy mono-tenant (dev/evals). Si true : auth requise.
+    AUTH_REQUIRED: bool = True
+    # Crédits offerts à l'inscription (essai).
+    TRIAL_CREDITS: int = 500
+    # Coût en crédits par message utilisateur traité par l'agent.
+    CREDITS_PER_MESSAGE: int = 1
+
 
 settings = Settings()

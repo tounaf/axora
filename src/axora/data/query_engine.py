@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from axora.data.dynamic_models import get_dynamic_table
+from axora.data.dynamic_models import DynamicSchema, get_dynamic_table
 from axora.semantic.models import EntityDefinition
 from axora.semantic.service import SemanticModelService
 
@@ -23,8 +23,9 @@ def _serialize_value(value: Any) -> Any:
 class QueryEngine:
     """Translates structured semantic queries into safe, parameterized SQLAlchemy async queries dynamically from the semantic model without static ORM classes."""
 
-    def __init__(self, semantic_service: SemanticModelService) -> None:
+    def __init__(self, semantic_service: SemanticModelService, schema: DynamicSchema | None = None) -> None:
         self._semantic_service = semantic_service
+        self._schema = schema
 
     async def execute_query(
         self,
@@ -43,7 +44,7 @@ class QueryEngine:
             raise ValueError(f"Unknown target entity or synonym: '{entity_name}'")
 
         table_name = entity_def.storage.table
-        primary_table = get_dynamic_table(table_name, self._semantic_service)
+        primary_table = get_dynamic_table(table_name, self._semantic_service, self._schema)
 
         stmt = select(primary_table)
         joined_tables = set()
@@ -176,12 +177,12 @@ class QueryEngine:
             return stmt, None
 
         target_table_name = target_entity_def.storage.table
-        target_table = get_dynamic_table(target_table_name, self._semantic_service)
+        target_table = get_dynamic_table(target_table_name, self._semantic_service, self._schema)
 
         if rel_def.cardinality == "many-to-many" and rel_def.through:
             through_table_name = rel_def.through
             if through_table_name not in joined_tables:
-                through_table = get_dynamic_table(through_table_name, self._semantic_service)
+                through_table = get_dynamic_table(through_table_name, self._semantic_service, self._schema)
                 target_entity_name = rel_def.target.lower()
                 primary_fk = next(
                     (c for c in (f"{table_name}_id", f"{entity_name.lower()}_id") if c in through_table.c),
@@ -412,7 +413,7 @@ class QueryEngine:
                 continue
 
             target_table_name = target_entity_def.storage.table
-            target_table = get_dynamic_table(target_table_name, self._semantic_service)
+            target_table = get_dynamic_table(target_table_name, self._semantic_service, self._schema)
             target_entity_name = rel_def.target.lower()
 
             # 1. Many-To-One Relationship (e.g. Membre -> Paroisse via paroisse_id, Membre -> Zone via zone_geographique_id)
@@ -454,7 +455,7 @@ class QueryEngine:
             # 2. Many-To-Many Relationship (e.g. Membre <-> Association via adhesion_association)
             elif rel_def.cardinality == "many-to-many" and rel_def.through:
                 through_table_name = rel_def.through
-                through_table = get_dynamic_table(through_table_name, self._semantic_service)
+                through_table = get_dynamic_table(through_table_name, self._semantic_service, self._schema)
 
                 primary_fk_candidates = [f"{entity_def.storage.table}_id"]
                 target_fk_candidates = [f"{target_table_name}_id", f"{target_entity_name}_id"]

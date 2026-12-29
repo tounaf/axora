@@ -24,9 +24,12 @@ class InstallDomainTool:
     """Provisions a validated manifest on the live instance."""
 
     def __init__(self, semantic_service: SemanticModelService | None = None,
-                 session_factory: Any = None) -> None:
+                 session_factory: Any = None, db_engine: Any = None,
+                 schema: Any = None) -> None:
         self._semantic_service = semantic_service
         self._session_factory = session_factory
+        self._db_engine = db_engine
+        self._schema = schema
 
     @property
     def name(self) -> str:
@@ -109,12 +112,12 @@ class InstallDomainTool:
             return ToolResult(status="error", error_code="MANIFEST_INVALID",
                               message=f"Manifeste invalide : {exc}")
 
-        from axora.data.database import engine
+        from axora.data.database import engine as default_engine
         from axora.data.dynamic_models import build_dynamic_tables
         from axora.data.migrations import DynamicSchemaMigrator
 
-        build_dynamic_tables(new_service)
-        migrator = DynamicSchemaMigrator(new_service, db_engine=engine)
+        db_engine = self._db_engine or default_engine
+        migrator = DynamicSchemaMigrator(new_service, db_engine=db_engine, schema=self._schema)
         try:
             actions = await migrator.run_migrations()
         except Exception as exc:
@@ -133,7 +136,7 @@ class InstallDomainTool:
                 from axora.data.generic_seed import seed_model
                 per_entity = int(arguments.get("seed_per_entity") or 5)
                 async with self._session_factory() as session:
-                    counts = await seed_model(session, new_service, per_entity=per_entity)
+                    counts = await seed_model(session, new_service, per_entity=per_entity, schema=self._schema)
                     await session.commit()
                     seeded = sum(counts.values())
             except Exception as exc:
@@ -148,7 +151,10 @@ class InstallDomainTool:
         if self._semantic_service is not None:
             try:
                 self._semantic_service.reload(manifest_path)
-                build_dynamic_tables(self._semantic_service)
+                if self._schema is not None:
+                    self._schema.build(self._semantic_service)
+                else:
+                    build_dynamic_tables(self._semantic_service)
                 reloaded = True
             except Exception as exc:
                 logger.warning("install_domain: semantic reload failed: %s", exc)

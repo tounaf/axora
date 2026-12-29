@@ -1,5 +1,6 @@
 import logging
 from typing import Any
+from axora.data.dynamic_models import DynamicSchema
 from axora.data.query_engine import QueryEngine
 from axora.semantic.service import SemanticModelService
 from axora.tools.interface import ToolResult
@@ -16,11 +17,13 @@ class QueryDataTool:
         semantic_service: SemanticModelService,
         session_factory,
         observation_store: ObservationStore | None = None,
+        schema: DynamicSchema | None = None,
     ) -> None:
         self._semantic_service = semantic_service
         self._session_factory = session_factory
         self._observation_store = observation_store or default_observation_store
-        self._query_engine = QueryEngine(semantic_service)
+        self._schema = schema
+        self._query_engine = QueryEngine(semantic_service, schema)
 
     @property
     def name(self) -> str:

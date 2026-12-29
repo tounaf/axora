@@ -75,21 +75,25 @@ async def seed_model(
     session: AsyncSession,
     semantic_service: SemanticModelService,
     per_entity: int = 5,
+    schema=None,
 ) -> dict[str, int]:
     """Insert `per_entity` synthetic records per entity, FKs resolved.
 
     Returns {entity_name: inserted_count}. Idempotent-ish: refuses to run
     on non-empty tables (checked per entity before insert).
     """
-    from axora.data.dynamic_models import build_dynamic_tables  # noqa: F401 - registers tables
+    from axora.data.dynamic_models import build_dynamic_tables
 
-    build_dynamic_tables(semantic_service)
+    if schema is not None:
+        schema.build(semantic_service)
+    else:
+        build_dynamic_tables(semantic_service)
     counts: dict[str, int] = {}
     record_ids: dict[str, list[Any]] = {}
 
     for entity_name in _topological_order(semantic_service):
         entity = semantic_service.get_entity_details(entity_name)
-        table = get_dynamic_table(entity.storage.table, semantic_service)
+        table = get_dynamic_table(entity.storage.table, semantic_service, schema)
         pk_col = entity.storage.id
 
         existing = (await session.execute(select(table.c[pk_col]).limit(1))).first()

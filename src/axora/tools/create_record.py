@@ -1,4 +1,5 @@
 from typing import Any
+from axora.data.dynamic_models import DynamicSchema
 from axora.data.mutation_engine import BusinessRuleViolation, MutationEngine
 from axora.semantic.service import SemanticModelService
 from axora.tools.interface import ToolResult
@@ -7,10 +8,11 @@ from axora.tools.interface import ToolResult
 class CreateRecordTool:
     """Generic tool to create a new business record with backend rule validation."""
 
-    def __init__(self, semantic_service: SemanticModelService, session_factory) -> None:
+    def __init__(self, semantic_service: SemanticModelService, session_factory, schema: DynamicSchema | None = None) -> None:
         self._semantic_service = semantic_service
         self._session_factory = session_factory
-        self._mutation_engine = MutationEngine(semantic_service)
+        self._schema = schema
+        self._mutation_engine = MutationEngine(semantic_service, schema)
 
     @property
     def name(self) -> str:

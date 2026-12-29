@@ -1,0 +1,7 @@
+model:
+  name: bootstrap_onboarding
+  version: "0.0"
+  description: >
+    Modèle vide — session d'onboarding from scratch en cours.
+    L'agent doit interviewer l'utilisateur puis proposer un modèle via design_model.
+  entities: {}

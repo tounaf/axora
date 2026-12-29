@@ -39,8 +39,11 @@ def _bump_version(version: str) -> str:
 class EvolveSchemaTool:
     """Applies an additive delta to the semantic manifest and the DB schema."""
 
-    def __init__(self, semantic_service: SemanticModelService | None = None) -> None:
+    def __init__(self, semantic_service: SemanticModelService | None = None,
+                 db_engine: Any = None, schema: Any = None) -> None:
         self._semantic_service = semantic_service
+        self._db_engine = db_engine
+        self._schema = schema
 
     @property
     def name(self) -> str:
@@ -202,11 +205,13 @@ class EvolveSchemaTool:
         applied = None
         if arguments.get("apply_to_db", True):
             try:
-                from axora.data.database import engine
+                from axora.data.database import engine as default_engine
                 from axora.data.migrations import DynamicSchemaMigrator
 
                 service = SemanticModelService(new_model)
-                migrator = DynamicSchemaMigrator(service, db_engine=engine)
+                migrator = DynamicSchemaMigrator(
+                    service, db_engine=self._db_engine or default_engine, schema=self._schema
+                )
                 applied = await migrator.run_migrations()
             except Exception as exc:
                 logger.exception("evolve_schema: DB migration failed")
@@ -226,8 +231,11 @@ class EvolveSchemaTool:
         if self._semantic_service is not None:
             try:
                 self._semantic_service.reload(manifest_path)
-                from axora.data.dynamic_models import build_dynamic_tables
-                build_dynamic_tables(self._semantic_service)
+                if self._schema is not None:
+                    self._schema.build(self._semantic_service)
+                else:
+                    from axora.data.dynamic_models import build_dynamic_tables
+                    build_dynamic_tables(self._semantic_service)
                 reloaded = True
             except Exception as exc:
                 logger.warning("evolve_schema: semantic service reload failed: %s", exc)

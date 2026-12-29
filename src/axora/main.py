@@ -10,6 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from axora.api.routes import router as api_router
+from axora.auth.routes import router as auth_router
+from axora.billing.routes import router as billing_router
 
 logger = logging.getLogger("axora.health")
 
@@ -29,6 +31,8 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+app.include_router(auth_router)
+app.include_router(billing_router)
 
 # Static assets (vendored JS libs: echarts, mermaid) — offline-first
 WEB_DIR = Path("src/axora/web")
@@ -36,6 +40,19 @@ if WEB_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 HTML_PATH = Path("src/axora/web/index.html")
+
+
+@app.on_event("startup")
+async def _init_control_plane() -> None:
+    """Create control-plane tables (accounts, billing) at boot."""
+    try:
+        from axora.auth.deps import auth_service
+
+        await auth_service.ensure_schema()
+        # billing schema is ensured lazily on first use (ensure_trial)
+        logger.info("Control plane ready.")
+    except Exception:
+        logger.exception("Control plane init failed.")
 
 
 @app.get("/health", tags=["Health"])

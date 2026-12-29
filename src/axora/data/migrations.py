@@ -5,7 +5,7 @@ from sqlalchemy import Column, Date, Inspector, MetaData, String, Table, Text, i
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from axora.data.database import engine
-from axora.data.dynamic_models import build_dynamic_tables
+from axora.data.dynamic_models import DynamicSchema, build_dynamic_tables
 from axora.semantic.service import SemanticModelService
 
 logging.basicConfig(level=logging.INFO)
@@ -17,14 +17,20 @@ YAML_PATH = Path("src/axora/semantic/definitions/gestion_paroissiale.yaml")
 class DynamicSchemaMigrator:
     """Engine responsible for comparing the Semantic Model Manifest with the target DB schema and applying automatic DDL migrations."""
 
-    def __init__(self, semantic_service: SemanticModelService, db_engine: AsyncEngine = engine) -> None:
+    def __init__(self, semantic_service: SemanticModelService, db_engine: AsyncEngine = engine,
+                 schema: DynamicSchema | None = None) -> None:
         self._semantic_service = semantic_service
         self._engine = db_engine
+        self._schema = schema
 
     async def run_migrations(self) -> dict[str, list[str]]:
         """Compares target database tables and columns against the semantic model manifest and applies schema updates automatically."""
         logger.info("Starting automatic database schema migration...")
-        target_tables = build_dynamic_tables(self._semantic_service)
+        target_tables = (
+            self._schema.build(self._semantic_service)
+            if self._schema is not None
+            else build_dynamic_tables(self._semantic_service)
+        )
 
         applied_actions = {"created_tables": [], "added_columns": []}
 

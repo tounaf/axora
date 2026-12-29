@@ -1,0 +1,172 @@
+"""AX-12 P0/P1 — auth, billing credits, tenant isolation."""
+
+import pytest
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from axora.auth.security import create_token, decode_token, hash_password, verify_password
+from axora.auth.service import AuthService, accounts_table
+from axora.billing.models import (
+    credit_ledger_table,
+    ensure_billing_schema,
+    subscriptions_table,
+    usage_events_table,
+)
+from axora.billing.service import BillingService, InsufficientCredits
+from axora.conversations.repository import ConversationRepository
+
+
+@pytest_asyncio.fixture
+async def control_db(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/control.db", echo=False)
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with engine.begin() as conn:
+        for t in (accounts_table, subscriptions_table, credit_ledger_table, usage_events_table):
+            await conn.run_sync(lambda c, tbl=t: tbl.create(c, checkfirst=True))
+    yield session_factory, engine
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_password_hash_roundtrip():
+    stored = hash_password("s3cret-pass")
+    assert stored != "s3cret-pass"
+    assert verify_password("s3cret-pass", stored)
+    assert not verify_password("wrong", stored)
+
+
+def test_jwt_roundtrip():
+    token = create_token("acc-1", "client", "test-secret", ttl_seconds=60)
+    payload = decode_token(token, "test-secret")
+    assert payload is not None
+    assert payload["sub"] == "acc-1"
+    assert payload["role"] == "client"
+    assert decode_token(token, "other-secret") is None
+    expired = create_token("acc-1", "client", "test-secret", ttl_seconds=-10)
+    assert decode_token(expired, "test-secret") is None
+
+
+@pytest.mark.asyncio
+async def test_auth_service_signup_authenticate(control_db):
+    session_factory, engine = control_db
+    svc = AuthService(session_factory, engine=engine)
+    account = await svc.signup("Alice@Example.com", "password123", "Alice")
+    assert account.email == "alice@example.com"
+    assert account.role == "client"
+
+    assert await svc.authenticate("alice@example.com", "password123") is not None
+    assert await svc.authenticate("alice@example.com", "bad") is None
+
+    with pytest.raises(ValueError):
+        await svc.signup("alice@example.com", "password123")
+
+    fetched = await svc.get_account(account.id)
+    assert fetched is not None and fetched.id == account.id
+
+
+@pytest.mark.asyncio
+async def test_billing_trial_and_debit(control_db, monkeypatch):
+    monkeypatch.setattr("axora.billing.service.settings.TRIAL_CREDITS", 100)
+    session_factory, engine = control_db
+    billing = BillingService(session_factory, engine=engine)
+    await billing.ensure_trial("acc-1")
+    assert await billing.balance("acc-1") == 100
+
+    # idempotent
+    await billing.ensure_trial("acc-1")
+    assert await billing.balance("acc-1") == 100
+
+    new_balance = await billing.debit("acc-1", 30, reason="usage", ref_id="conv-1")
+    assert new_balance == 70
+    assert await billing.balance("acc-1") == 70
+
+    with pytest.raises(InsufficientCredits):
+        await billing.debit("acc-1", 1000, reason="usage")
+
+    # usage + ledger history
+    await billing.record_usage("acc-1", "conv-1", "gemini-3.5-flash", 3, 30)
+    usage = await billing.usage_history("acc-1")
+    assert len(usage) == 1 and usage[0]["model"] == "gemini-3.5-flash"
+    ledger = await billing.ledger_history("acc-1")
+    assert ledger[0]["reason"] == "usage" and ledger[0]["balance_after"] == 70
+
+
+@pytest.mark.asyncio
+async def test_conversation_repo_owner_isolation():
+    repo = ConversationRepository()
+    s1 = repo.get_or_create_session(owner_id="acc-A")
+    s2 = repo.get_or_create_session(s1.id, owner_id="acc-B")  # même id, autre owner → nouvelle session
+    assert s1.id == s2.id or s2 is not s1
+    # En fait ids identiques si fournis — la clé diffère :
+    assert repo.get_session(s1.id, owner_id="acc-A") is s1
+    assert repo.get_session(s1.id, owner_id="acc-B") is not s1
+
+    repo.add_message(s1.id, "user", "bonjour", owner_id="acc-A")
+    assert repo.get_history_for_agent(s1.id, owner_id="acc-B") == []
+    assert len(repo.get_history_for_agent(s1.id, owner_id="acc-A")) == 1
+
+
+MANIFEST_A = """model:
+  name: domaine_a
+  version: "1.0"
+  description: Domaine A de test
+  entities:
+    Produit:
+      description: Un produit
+      storage: {table: produit, id: id}
+      attributes:
+        nom: {column: nom, type: string, description: Nom}
+"""
+
+MANIFEST_B = """model:
+  name: domaine_b
+  version: "1.0"
+  description: Domaine B de test
+  entities:
+    Eleve:
+      description: Un eleve
+      storage: {table: eleve, id: id}
+      attributes:
+        nom: {column: nom, type: string, description: Nom}
+"""
+
+
+@pytest.mark.asyncio
+async def test_tenant_runtime_isolation(tmp_path):
+    """Deux comptes → runtimes isolés : schémas, engines, manifests distincts."""
+    from axora.auth.service import Account
+    from axora.tenants.manager import TenantManager
+
+    mgr = TenantManager(tenants_root=tmp_path / "tenants")
+
+    def make_account(aid: str, manifest: str):
+        tdir = mgr.tenant_dir(aid)
+        tdir.mkdir(parents=True, exist_ok=True)
+        mpath = tdir / "manifest.yaml"
+        mpath.write_text(manifest)
+        return Account({
+            "id": aid, "email": f"{aid}@x.io", "display_name": None,
+            "role": "client",
+            "tenant_db_url": f"sqlite+aiosqlite:///{tdir}/tenant.db",
+            "manifest_path": str(mpath),
+            "created_at": None, "disabled_at": None,
+        })
+
+    acc_a = make_account("tenant-a", MANIFEST_A)
+    acc_b = make_account("tenant-b", MANIFEST_B)
+
+    rt_a = await mgr.resolve(acc_a)
+    rt_b = await mgr.resolve(acc_b)
+
+    assert rt_a is not rt_b
+    assert rt_a.schema is not rt_b.schema
+    assert set(rt_a.schema.tables) == {"produit"}
+    assert set(rt_b.schema.tables) == {"eleve"}
+    assert rt_a.semantic_service.model_name != rt_b.semantic_service.model_name
+    assert rt_a.engine is not rt_b.engine
+
+    # même compte → runtime caché (même objet)
+    assert await mgr.resolve(acc_a) is rt_a
+
+    await rt_a.dispose()
+    await rt_b.dispose()

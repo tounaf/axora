@@ -3,7 +3,7 @@ import uuid
 from typing import Any
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from axora.data.dynamic_models import get_dynamic_table
+from axora.data.dynamic_models import DynamicSchema, get_dynamic_table
 from axora.semantic.models import EntityDefinition
 from axora.semantic.service import SemanticModelService
 
@@ -16,8 +16,9 @@ class BusinessRuleViolation(Exception):
 class MutationEngine:
     """Engine responsible for dynamically validating business rules and executing create/update mutations based strictly on the Semantic Model Manifest without hardcoded entity or column names."""
 
-    def __init__(self, semantic_service: SemanticModelService) -> None:
+    def __init__(self, semantic_service: SemanticModelService, schema: DynamicSchema | None = None) -> None:
         self._semantic_service = semantic_service
+        self._schema = schema
 
     async def create_record(
         self,
@@ -30,7 +31,7 @@ class MutationEngine:
             raise ValueError(f"Unknown target entity or synonym: '{entity_name}'")
 
         table_name = entity_def.storage.table
-        table_obj = get_dynamic_table(table_name, self._semantic_service)
+        table_obj = get_dynamic_table(table_name, self._semantic_service, self._schema)
 
         mapped_payload = self._map_and_convert_payload(entity_def, payload)
 
@@ -59,7 +60,7 @@ class MutationEngine:
             raise ValueError(f"Unknown target entity or synonym: '{entity_name}'")
 
         table_name = entity_def.storage.table
-        table_obj = get_dynamic_table(table_name, self._semantic_service)
+        table_obj = get_dynamic_table(table_name, self._semantic_service, self._schema)
 
         uid = uuid.UUID(str(record_id)) if isinstance(record_id, str) else record_id
         pk_col = entity_def.storage.id
@@ -154,7 +155,7 @@ class MutationEngine:
                     expected_parent_val = mapped_payload[parent_fk_col]
 
                     # Verify target entity row in database matches the expected parent FK
-                    target_table_obj = get_dynamic_table(target_table_name, self._semantic_service)
+                    target_table_obj = get_dynamic_table(target_table_name, self._semantic_service, self._schema)
                     stmt = select(target_table_obj).where(
                         target_table_obj.c[target_entity_def.storage.id] == target_fk_val,
                         target_table_obj.c[parent_fk_col] == expected_parent_val
