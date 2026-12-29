@@ -641,6 +641,7 @@ async def run_cli(model_file: str | None = None):
     from axora.tools.design_model import DesignModelTool
     from axora.tools.discover_model import DiscoverModelTool
     from axora.tools.evolve_schema import EvolveSchemaTool
+    from axora.tools.install_domain import InstallDomainTool
     from axora.tools.installation_status import InstallationStatusTool
     from axora.tools.query_data import QueryDataTool
     from axora.tools.registry import ToolRegistry
@@ -699,6 +700,7 @@ async def run_cli(model_file: str | None = None):
     registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
     registry.register(DesignModelTool())
     registry.register(EvolveSchemaTool(semantic_service))
+    registry.register(InstallDomainTool(semantic_service, AsyncSessionLocal))
     registry.register(InstallationStatusTool())
     publish_progress(
         _display_progress,
