@@ -494,24 +494,27 @@ implémenté, aucun diagramme.
 
 ### Tâches
 
-- [ ] T11.1 — Vendor local ECharts + Mermaid dans `src/axora/web/vendor/`
-      + route statique FastAPI (offline-first, pas de CDN).
-- [ ] T11.2 — `DynamicChartViewBuilder` : multi-séries
-      (`series_groups`), normalisation scatter/heatmap ;
-      `DiagramViewBuilder` (`view_type: "diagram"`, diagram_type
-      flowchart/er/org/sequence/graph, source Mermaid) ;
-      `DynamicGridViewBuilder` (`view_type: "grid"`, rôles
-      title/subtitle/badge/image/meta + déduction auto) ; enregistrement
-      registry.
-- [ ] T11.3 — Frontend : `renderChart()` ECharts (bar/line/area/pie/
-      donut) remplaçant les rendus artisanaux ; `renderDiagram()`
-      mermaid.render avec fallback texte ; `renderGrid()` cartes
-      responsives ; erreurs gracieuses.
-- [ ] T11.4 — Guideline agent `render_view` : table de correspondance
-      question → vue (répartition→pie, évolution→line, organigramme→
-      diagram, modèle→er, parcours visuel entité→grid, analyse→table).
-- [ ] T11.5 — Tests builders + phase V2 (stacked/scatter/heatmap,
-      sequence, Cytoscape graphes libres).
+- [x] T11.1 — Vendor local ECharts 5.5.1 + Mermaid 10.9.3 dans
+      `src/axora/web/vendor/` + `app.mount("/static")` dans main.py.
+      Offline-first, pas de CDN pour ces libs.
+- [x] T11.2 — `DiagramViewBuilder` (view_type `diagram` :
+      flowchart/er/org/sequence/graph, source Mermaid, fallback
+      nodes/edges) + `DynamicGridViewBuilder` (view_type `grid` :
+      rôles title/subtitle/badge/image/meta + déduction auto via
+      allowed_values) + `series_groups` multi-séries dans
+      DynamicChartViewBuilder ; enregistrés dans routes.py.
+- [x] T11.3 — Frontend : `renderEChartsView` (bar/line/area/pie/donut
+      + multi-séries groups), `renderMermaidView` (securityLevel
+      strict + fallback source si syntaxe invalide), grille `grid`
+      responsive, init post-injection, erreurs gracieuses.
+- [x] T11.4 — Guideline agent `render_view` : correspondance
+      intention → vue (grid=parcours visuel, chart=stats avec choix
+      pie/line/bar/stacked, diagram=relations/flux Mermaid).
+- [x] T11.5 — Tests : +7 unitaires (diagram, grid, series_groups,
+      endpoint view types) — 244 verts. **Vérifié en réel** :8015 —
+      chart CA/canal, diagramme ER mermaid, grille produits.
+      Reste V2 : stacked/scatter/heatmap complets, sequence/org
+      dédiés, Cytoscape graphes libres, cartes cliquables.
 
 ---
 
