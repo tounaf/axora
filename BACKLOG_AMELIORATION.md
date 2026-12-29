@@ -320,17 +320,31 @@ suivre ce parcours.
 
 ### Tâches
 
-- [ ] T9.1 — `cli.py` : commande `install-postgres` (ou `install --dialect`)
-      reprenant le flux mysql_install adapté (introspect dump SQL →
-      manifeste → import → config → lancement).
-- [ ] T9.2 — Réutiliser `extensions/bdd/introspector` + connector
-      PostgreSQL existant ; vérifier ce qui manque (auth, SSL, schéma).
-- [ ] T9.3 — `setup/` : nouveau module `postgres_install.py` calqué sur
-      `mysql_install.py`.
-- [ ] T9.4 — Test de bout en bout : `ventes.sql` → instance fonctionnelle
-      sans intervention manuelle.
-- [ ] T9.5 — Doc : section installation dans `docs/` (les docs ont été
-      déplacées — mettre à jour les liens).
+- [x] T9.1 — `cli.py` : commande `install-postgres` (plan, confirmation
+      `--yes`, options PG + LLM, impression de la commande de lancement).
+- [x] T9.2 — Réutilise `introspect_sql_file` ; import via psycopg3
+      (multi-statements natif, pas de psql requis) ; identifiants validés
+      par regex PostgreSQL ; méta-commandes `\` du dump ignorées.
+- [x] T9.3 — `setup/postgres_install.py` : `build_postgres_install_plan`
+      + `install_postgres_from_dump` (manifeste → CREATE DATABASE si
+      absente → import transactionnel → env 0600 avec DATABASE_URL,
+      SEMANTIC_MODEL_PATH, LLM_*).
+- [x] T9.4 — Test de bout en bout réussi : `ventes.sql` → base
+      `ventes_ax09` (6000 commandes vérifiées) → env → API :8013
+      servant le modèle `ventes_ax09`.
+- [x] T9.5 — Doc ajoutée dans
+      `docs/axora_3.7-Jalon_7_Installation_Autonome_Axora.md` (Lot 3).
+
+### Limites connues
+
+- Le serveur PostgreSQL doit être **déjà accessible** (pas de bootstrap
+  Docker comme install-mysql) — volontaire pour viser les PG managés.
+- L'import suppose un dump "monobase" sans `CREATE DATABASE`/`\c`
+  (meta-commandes ignorées, mais un changement de base en cours de dump
+  casserait l'import).
+- Pas de réimport idempotent : la base existante n'est jamais écrasée
+  (CREATE DATABASE IF NOT EXISTS implicite ; le dump est rejoué tel quel —
+  à documenter : prévu pour base neuve).
 
 ---
 

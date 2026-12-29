@@ -179,6 +179,94 @@ def run_mysql_install(args: argparse.Namespace) -> None:
         raise SystemExit(f"Échec installation MySQL : {exc}") from exc
 
 
+def run_postgres_install(args: argparse.Namespace) -> None:
+    """Import a PostgreSQL dump into an existing server and emit the API env file."""
+    import os
+    from axora.setup.postgres_install import (
+        PostgresInstallError,
+        build_postgres_install_plan,
+        install_postgres_from_dump,
+    )
+
+    try:
+        publish_progress(
+            _display_progress,
+            phase="installation",
+            status="started",
+            message="Validation du plan d'installation PostgreSQL…",
+        )
+        if not 1 <= args.port <= 65535 or not 1024 <= args.api_port <= 65535:
+            raise PostgresInstallError("Ports invalides (1-65535, API ≥ 1024).")
+        password = args.password or os.environ.get("AXORA_PG_PASSWORD") or os.environ.get("PGPASSWORD")
+        if not password:
+            raise PostgresInstallError(
+                "Mot de passe PostgreSQL requis : --password ou variable AXORA_PG_PASSWORD."
+            )
+        plan = build_postgres_install_plan(
+            sql_file=args.sql_file,
+            database_name=args.database,
+            model_name=args.name,
+            manifest_path=args.output,
+            overwrite=args.overwrite,
+        )
+        publish_progress(
+            _display_progress,
+            phase="installation",
+            status="completed",
+            message="Plan d'installation validé.",
+        )
+        print("Plan d'installation Axora — PostgreSQL")
+        print(f"- Fichier SQL : {plan.sql_file}")
+        print(f"- Base cible : {plan.database_name} @ {args.host}:{args.port}")
+        print(f"- Manifeste : {plan.manifest_path or 'auto'}")
+        print("- La base est créée si absente ; le dump est importé en une transaction.")
+        if args.plan:
+            print("Mode plan : aucune ressource n'a été créée ni modifiée.")
+            return
+        if not args.yes:
+            try:
+                answer = input(
+                    f"Confirmez-vous l'import de {plan.sql_file} dans la base "
+                    f"'{plan.database_name}' ? [oui/Non] "
+                ).strip().lower()
+            except EOFError as exc:
+                raise PostgresInstallError(
+                    "Confirmation interactive indisponible. Relancez avec --yes "
+                    "uniquement si vous acceptez le plan affiché."
+                ) from exc
+            if answer not in ("oui", "o", "yes", "y"):
+                print("Installation annulée ; aucune ressource n'a été créée.")
+                return
+
+        result = install_postgres_from_dump(
+            plan,
+            host=args.host,
+            port=args.port,
+            user=args.user,
+            password=password,
+            admin_dbname=args.admin_db,
+            api_port=args.api_port,
+            state_dir=args.state_dir,
+            import_timeout=args.import_timeout,
+            llm_provider=args.llm_provider,
+            llm_model=args.llm_model,
+            llm_api_key=args.llm_key,
+            llm_base_url=args.llm_base_url,
+            progress_callback=_display_progress,
+        )
+        print("Installation PostgreSQL terminée.")
+        print(f"- Base : {result.database_name}")
+        print(f"- Manifeste : {result.manifest_path}")
+        print(f"- Fichier env API (protgé) : {result.env_path}")
+        print()
+        print("Pour démarrer l'API :")
+        print(f"  set -a && . {result.env_path} && set +a")
+        print(f"  PYTHONPATH=src python -m uvicorn axora.main:app --port {args.api_port}")
+    except PostgresInstallError as exc:
+        print(f"[!] {exc}")
+        raise SystemExit(1)
+
+
 def run_install(args: argparse.Namespace) -> None:
     """Environment inventory, install plan and demo-profile bootstrapper."""
     from axora.extensions.environment.planner import build_install_plan
@@ -640,6 +728,30 @@ def main():
     parser_install.add_argument("--llm-model", help="Modèle LLM (défaut : modèle recommandé du fournisseur)")
     parser_install.add_argument("--llm-base-url", help="URL de base du fournisseur LLM (ex. Ollama joint depuis Docker : http://172.22.0.1:11434/v1)")
 
+    parser_install_pg = subparsers.add_parser(
+        "install-postgres",
+        help="Import a PostgreSQL SQL dump into an existing server and generate its semantic manifest",
+    )
+    parser_install_pg.add_argument("--sql-file", required=True, help="PostgreSQL-compatible SQL dump to import")
+    parser_install_pg.add_argument("--database", help="Target database name (default: derived from the SQL filename)")
+    parser_install_pg.add_argument("--name", "-n", help="Semantic model name (default: derived from the SQL filename)")
+    parser_install_pg.add_argument("--output", "-o", help="Path for the generated YAML manifest")
+    parser_install_pg.add_argument("--host", default="127.0.0.1", help="PostgreSQL host (default: 127.0.0.1)")
+    parser_install_pg.add_argument("--port", type=int, default=5432, help="PostgreSQL port (default: 5432)")
+    parser_install_pg.add_argument("--user", required=True, help="PostgreSQL user (must be able to CREATE DATABASE)")
+    parser_install_pg.add_argument("--password", help="PostgreSQL password (or env AXORA_PG_PASSWORD)")
+    parser_install_pg.add_argument("--admin-db", default="postgres", help="Admin database for CREATE DATABASE (default: postgres)")
+    parser_install_pg.add_argument("--api-port", type=int, default=8000, help="Port announced for the API (default: 8000)")
+    parser_install_pg.add_argument("--state-dir", help="Directory for protected local installation state")
+    parser_install_pg.add_argument("--import-timeout", type=int, default=1800, help="SQL import timeout in seconds")
+    parser_install_pg.add_argument("--plan", action="store_true", help="Validate and show the plan without changes")
+    parser_install_pg.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
+    parser_install_pg.add_argument("--overwrite", action="store_true", help="Allow replacing an existing manifest file")
+    parser_install_pg.add_argument("--llm-provider", choices=["mock", "groq", "nvidia", "gemini", "openai", "openai-compatible", "ollama"], help="Fournisseur LLM à configurer pour l'API")
+    parser_install_pg.add_argument("--llm-model", help="Modèle LLM")
+    parser_install_pg.add_argument("--llm-key", help="Clé API LLM (écrite dans le fichier env protégé)")
+    parser_install_pg.add_argument("--llm-base-url", help="URL de base du fournisseur LLM")
+
     parser_install_env = subparsers.add_parser(
         "install",
         help="Inventaire en lecture seule de l'environnement et plan d'installation",
@@ -687,6 +799,8 @@ def main():
         run_introspect(args)
     elif args.subcommand == "install-mysql":
         run_mysql_install(args)
+    elif args.subcommand == "install-postgres":
+        run_postgres_install(args)
     elif args.subcommand == "install":
         run_install(args)
     else:

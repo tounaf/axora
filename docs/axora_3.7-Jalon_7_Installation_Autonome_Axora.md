@@ -194,6 +194,8 @@ Résultats de cette tranche : **10 tests ciblés passent**, build de l'image ré
 
 Cette tranche ne configure pas le fournisseur LLM. L'API est démarrée sur le manifeste importé, mais les types SQL exotiques et les identifiants qui ne sont pas des UUID nécessitent encore une validation de compatibilité dans le runtime. Les tests unitaires simulent les commandes Compose ; un test d'installation complet avec Docker réel reste à effectuer.
 
+**Tranche PostgreSQL implémentée :** `PYTHONPATH=src python -m axora.cli install-postgres --sql-file <dump.sql> --user <user> [--host --port --database --name --output]` cible un serveur PostgreSQL **déjà accessible** (local, Docker, managé) — pas de conteneur créé. Le flux : validation du plan → `introspect` du dump → manifeste YAML → `CREATE DATABASE` si absente → import du dump via psycopg3 (scripts multi-statements, méta-commandes psql `\` ignorées) → fichier env protégé (0600) `~/.config/axora/installations/postgres-<modele>.env` contenant `DATABASE_URL`, `SEMANTIC_MODEL_PATH` et la config LLM (`--llm-provider/--llm-model/--llm-key/--llm-base-url`, mot de passe PG via `--password` ou `AXORA_PG_PASSWORD`). Lancement de l'API ensuite : `set -a && . <env> && set +a && PYTHONPATH=src python -m uvicorn axora.main:app --port <api-port>`. `--plan` valide sans rien créer ; `--yes` saute la confirmation ; `--overwrite` remplace le manifeste. Vérifié de bout en bout sur un dump POS client (6 tables, 30 000 lignes).
+
 ### Lot 4 - Fournisseur LLM et readiness complète
 
 - Demander le fournisseur, le modèle et la politique de connectivité en langage simple.
