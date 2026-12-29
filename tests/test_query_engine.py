@@ -162,6 +162,29 @@ async def test_query_engine_aggregate_sort_on_measure(in_memory_db, semantic_ser
 
 
 @pytest.mark.asyncio
+async def test_query_engine_group_by_date_grain(in_memory_db, semantic_service):
+    """group_by '<date>:<grain>' must bucket rows per period in one query."""
+    engine = QueryEngine(semantic_service)
+    async with in_memory_db() as session:
+        by_year = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            group_by=["date_naissance:year"],
+            measures=[{"function": "count"}],
+        )
+        assert {r["date_naissance_year"]: r["count"] for r in by_year} == {"1995": 1, "1998": 1}
+
+        by_month = await engine.execute_query(
+            session=session,
+            entity_name="Membre",
+            group_by=["date_naissance:month"],
+            measures=[{"function": "count"}],
+            sort={"field": "date_naissance_month", "direction": "asc"},
+        )
+        assert [r["date_naissance_month"] for r in by_month] == ["1995-05", "1998-08"]
+
+
+@pytest.mark.asyncio
 async def test_query_engine_malformed_filter_is_skipped(in_memory_db, semantic_service):
     engine = QueryEngine(semantic_service)
     async with in_memory_db() as session:

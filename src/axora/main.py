@@ -1,5 +1,8 @@
 from pathlib import Path
 import logging
+
+logging.basicConfig(level=logging.INFO)
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse

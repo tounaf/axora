@@ -82,6 +82,14 @@ async def run_agent_loop(
         "- For date filters on a year, month, quarter or single day, prefer the "
         "`during` operator with values like '2026', '2026-03', '2026-Q1' or "
         "'2026-03-15' instead of computing greater_than/less_than bounds yourself.\n"
+        "- For breakdowns over time ('par mois', 'par semaine', 'évolution', "
+        "'histogramme de l'année'), use a single `query_data` call with "
+        "`group_by` '<date_field>:<grain>' (e.g. 'order_date:month') plus `measures` — "
+        "never issue one query per period; then pass the observation to `render_view` "
+        "with view_type 'chart' (set 'chart_type' to 'line' or 'bar' and 'value_field' "
+        "to the measure matching the user's intent, e.g. 'sum_total_amount' for revenue "
+        "vs 'count' for volume) instead of drawing ASCII charts in the answer text. "
+        "If a period returns no rows, say so explicitly.\n"
         "- To display results, call `render_view` with the `observation_id` returned by the "
         "relevant `query_data` call — never copy record rows into `data` by hand. Only use "
         "inline `data` for charts or metric cards that transform the numbers.\n"
@@ -197,6 +205,7 @@ async def run_agent_loop(
             )
             try:
                 tool = tool_registry.get(tool_name)
+                logger.info(f"[AGENT] tool_call {tool_name} args={tool_args}")
                 result = await tool.execute(decision.tool_call.arguments)
             except Exception as exc:
                 from axora.tools.interface import ToolResult

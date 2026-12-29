@@ -77,6 +77,27 @@ def test_dynamic_chart_view_builder():
     assert "color" in payload.data["series"][0]
 
 
+def test_dynamic_chart_view_builder_aggregate_rows():
+    """Aggregate rows (group_by + measures) must plot the right measure, not 'count' by default."""
+    builder = DynamicChartViewBuilder()
+    rows = [
+        {"sales_channel": "STORE", "sum_total_amount": 5_435_226_006.86, "count": 503},
+        {"sales_channel": "ONLINE", "sum_total_amount": 5_306_233_255.16, "count": 491},
+    ]
+
+    payload = builder.build(rows, chart_type="bar", title="CA par canal")
+    assert payload.data["series"][0]["label"] == "STORE"
+    assert payload.data["series"][0]["value"] == 5_435_226_006.86
+
+    # value_field override → count
+    payload = builder.build(rows, chart_type="bar", value_field="count")
+    assert payload.data["series"][0]["value"] == 503
+
+    # label_field override
+    payload = builder.build(rows, chart_type="bar", label_field="sales_channel")
+    assert payload.data["series"][1]["label"] == "ONLINE"
+
+
 def test_dynamic_metric_cards_builder():
     builder = DynamicMetricCardsBuilder()
     cards = [

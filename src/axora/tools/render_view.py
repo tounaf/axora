@@ -58,6 +58,23 @@ class RenderViewTool:
                     "type": "string",
                     "description": "Entity name for display labeling (optional when using observation_id).",
                 },
+                "chart_type": {
+                    "type": "string",
+                    "enum": ["bar", "line", "area", "pie", "donut", "stacked_bar", "scatter", "heatmap"],
+                    "description": "Chart subtype when view_type is 'chart' (default 'bar'; use 'line'/'area' for time series, 'pie'/'donut' for parts of a whole).",
+                },
+                "label_field": {
+                    "type": "string",
+                    "description": "Record column to use as chart category label (default: first non-numeric column).",
+                },
+                "value_field": {
+                    "type": "string",
+                    "description": (
+                        "Record column to plot as the chart value when an observation contains "
+                        "several measures (e.g. 'sum_total_amount' vs 'count'). Default: first "
+                        "sum/avg/min/max measure, then 'count'."
+                    ),
+                },
                 "data": {
                     "type": "object",
                     "description": "Payload containing records, series, or metric cards (ignored when observation_id is provided).",
@@ -70,6 +87,9 @@ class RenderViewTool:
         view_type = arguments.get("view_type", "table")
         title = arguments.get("title", "")
         entity_name = arguments.get("entity")
+        chart_type = arguments.get("chart_type")
+        label_field = arguments.get("label_field")
+        value_field = arguments.get("value_field")
         data = arguments.get("data", {})
         observation_id = arguments.get("observation_id")
 
@@ -96,7 +116,13 @@ class RenderViewTool:
 
         try:
             view_payload = self._view_registry.build_view(
-                view_type, data, title=title, entity_name=entity_name
+                view_type,
+                data,
+                title=title,
+                entity_name=entity_name,
+                chart_type=chart_type,
+                label_field=label_field,
+                value_field=value_field,
             )
             return ToolResult(
                 status="success",

@@ -243,6 +243,12 @@ class QueryEngine:
         expr_by_label: dict[str, Any] = {}
 
         for path in group_by:
+            grain = None
+            base_path = path
+            if ":" in path:
+                head, _, suffix = path.rpartition(":")
+                if suffix in ("year", "quarter", "month", "week", "day"):
+                    base_path, grain = head, suffix
             stmt, column = self._resolve_column(
                 stmt=stmt,
                 joined_tables=joined_tables,
@@ -250,14 +256,17 @@ class QueryEngine:
                 entity_def=entity_def,
                 primary_table=primary_table,
                 table_name=table_name,
-                path=path,
+                path=base_path,
             )
             if column is None:
                 logger.warning(f"[QUERY ENGINE] aggregate group_by path unresolved: {path}")
                 continue
-            expr = column.label(path)
+            if grain:
+                column = self._date_trunc(column, grain, self._dialect_name(session))
+            label = f"{base_path}_{grain}" if grain else base_path
+            expr = column.label(label)
             group_exprs.append((column, expr))
-            expr_by_label[path] = expr
+            expr_by_label[label] = expr
 
         measure_functions = {
             "sum": sa.func.sum,
@@ -335,6 +344,32 @@ class QueryEngine:
             )
         logger.info(f"[QUERY ENGINE SUCCESS] aggregate returned {len(output)} rows.")
         return output
+
+    @staticmethod
+    def _dialect_name(session: AsyncSession) -> str:
+        try:
+            sync_session = getattr(session, "sync_session", session)
+            return sync_session.get_bind().dialect.name
+        except Exception:
+            return "postgresql"
+
+    @staticmethod
+    def _date_trunc(column: Any, grain: str, dialect_name: str) -> Any:
+        import sqlalchemy as sa
+
+        if dialect_name == "sqlite":
+            if grain == "year":
+                return sa.func.strftime("%Y", column)
+            if grain == "quarter":
+                month = sa.cast(sa.func.strftime("%m", column), sa.Integer)
+                quarter = sa.cast((month + 2) / 3, sa.String)
+                return sa.func.strftime("%Y", column) + "-Q" + quarter
+            if grain == "month":
+                return sa.func.strftime("%Y-%m", column)
+            if grain == "week":
+                return sa.func.strftime("%Y-W%W", column)
+            return sa.func.strftime("%Y-%m-%d", column)
+        return sa.func.date_trunc(grain, column)
 
     async def _enrich_record_with_relationships(
         self,

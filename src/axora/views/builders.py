@@ -93,8 +93,11 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
         description: str | None = None,
         x_label: str = "Catégorie",
         y_label: str = "Valeur",
+        label_field: str | None = None,
+        value_field: str | None = None,
         **kwargs: Any
     ) -> ViewPayload:
+        chart_type = chart_type or "bar"
         raw_series = data if isinstance(data, list) else data.get("series", []) if isinstance(data, dict) else []
         raw_groups = data.get("series_groups", []) if isinstance(data, dict) else []
 
@@ -106,19 +109,18 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
         formatted_series = []
         for idx, item in enumerate(raw_series):
             if isinstance(item, dict):
-                # Auto-detect label and value keys dynamically
-                label = item.get("label") or item.get("name") or item.get("date") or item.get("key") or str(list(item.values())[0] if item else f"Item {idx + 1}")
-                val = item.get("value") or item.get("count") or item.get("total")
+                if "label" in item or "value" in item:
+                    # Explicit series dict {label, value, ...}
+                    label = item.get("label") or item.get("name") or f"Item {idx + 1}"
+                    val = item.get("value")
+                    color = item.get("color") or palette[idx % len(palette)]
+                else:
+                    # Aggregate record row: pick label/value columns dynamically.
+                    label = self._pick_label(item, label_field, idx)
+                    val = self._pick_value(item, value_field)
+                    color = palette[idx % len(palette)]
                 if val is None:
-                    # Look for first numeric value in item dict
-                    for v in item.values():
-                        if isinstance(v, (int, float)):
-                            val = v
-                            break
-                    if val is None:
-                        val = 0
-
-                color = item.get("color") or palette[idx % len(palette)]
+                    val = 0
                 formatted_series.append({
                     "label": str(label),
                     "value": float(val) if isinstance(val, (int, float)) else 0,
@@ -155,6 +157,32 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
                 "total": sum(s["value"] for s in formatted_series),
             },
         )
+
+    @staticmethod
+    def _pick_label(item: dict, label_field: str | None, idx: int) -> Any:
+        if label_field and label_field in item:
+            return item[label_field]
+        for value in item.values():
+            if isinstance(value, str):
+                return value
+        return f"Item {idx + 1}"
+
+    @staticmethod
+    def _pick_value(item: dict, value_field: str | None) -> Any:
+        if value_field and value_field in item:
+            return item[value_field]
+        keys = list(item.keys())
+        for prefix in ("sum_", "avg_", "min_", "max_"):
+            for key in keys:
+                if key.startswith(prefix) and isinstance(item[key], (int, float)):
+                    return item[key]
+        for key in keys:
+            if key == "count" and isinstance(item[key], (int, float)):
+                return item[key]
+        for value in item.values():
+            if isinstance(value, (int, float)):
+                return value
+        return None
 
 
 class DynamicMetricCardsBuilder(ViewBuilderInterface):

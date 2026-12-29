@@ -66,8 +66,11 @@ class QueryDataTool:
                     "items": {"type": "string"},
                     "description": (
                         "Attribute or relational paths to group rows by (e.g. 'status', "
-                        "'product.name', 'order.customer.city'). Use with measures for counts, "
-                        "totals, averages and rankings."
+                        "'product.name', 'order.customer.city'). For time-based breakdowns "
+                        "append a grain suffix to a date field: 'order_date:year', ':quarter', "
+                        ":month', ':week' or ':day' — this returns one row per period in a "
+                        "single query, never loop over periods manually. Use with measures "
+                        "for counts, totals, averages and rankings."
                     ),
                 },
                 "measures": {
