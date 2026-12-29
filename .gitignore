@@ -12,3 +12,6 @@ htmlcov/
 .idea/
 .vscode/
   
+# Artefacts de test locaux
+ventes.sql
+manifest/ventes_ax*.yaml
