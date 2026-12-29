@@ -278,6 +278,7 @@ class QueryEngine:
             expr = column.label(label)
             group_exprs.append((column, expr))
             expr_by_label[label] = expr
+            expr_by_label[path] = expr
 
         measure_functions = {
             "sum": sa.func.sum,
