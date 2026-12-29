@@ -371,21 +371,23 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
 
 #### AX-10a — Outil de conception de modèle (`design_model`)
 
-- [ ] T10a.1 — Nouvel outil agent `design_model` (ou `schema_designer`) :
-      l'agent propose un modèle sémantique (entités, attributs, types,
-      relations) en langage métier, sous forme de manifeste YAML
-      candidate — **jamais exposé brut à l'utilisateur**.
-- [ ] T10a.2 — Validation du manifeste proposé : noms d'entités
-      canoniques, types supportés par `DynamicSchemaMigrator`, relations
-      cohérentes (cibles existantes, cardinalités).
-- [ ] T10a.3 — Boucle d'entretien : l'agent pose des questions de
-      clarification via `ask_user` ("qu'est-ce qui identifie un élève ?",
-      "un paiement peut-il couvrir plusieurs frais ?") avant de figer le
-      modèle — `ask_user` existe déjà, à exploiter.
-- [ ] T10a.4 — Preview utilisateur : résumé en langage métier du modèle
-      proposé ("Je vais créer : Élèves, Classes, Paiements, Frais —
-      chaque paiement référence un élève et un frais") avec confirmation
-      explicite avant toute écriture.
+- [x] T10a.1 — `src/axora/tools/design_model.py` : l'agent soumet un
+      manifeste candidat (dict ou string YAML, wrapper `model` accepté) →
+      validation `SemanticModel` (pydantic) + validation croisée
+      (cibles de relations existantes, cardinalités, types supportés par
+      `dynamic_models._column_type`). Résumé **métier** retourné
+      (entités, attributs, relations — jamais le YAML brut). Enregistré
+      dans `routes.py` + `cli.py` ; guideline prompt "from scratch".
+- [x] T10a.2 — Validation : schéma pydantic + types
+      (`uuid/integer/number/boolean/date/datetime/text/string`) +
+      relations cohérentes. Erreurs retournéesgroupées à l'agent.
+- [x] T10a.3 — Boucle d'entretien : `ask_user` existant + guideline
+      prompt (interviewer avant de figer). Reste à valider en réel avec
+      un modèle costaud (flash-lite ne planifie pas — AX-02).
+- [x] T10a.4 — Preview : le `data` retourné contient le résumé métier
+      par entité ; `save_path` persiste le YAML validé (prêt pour
+      `install-postgres --from-scratch`). Confirmation explicite requise
+      par la guideline — à durcir en T10d.2.
 
 #### AX-10b — Évolution du schéma à l'intention
 
