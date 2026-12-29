@@ -34,6 +34,8 @@ from axora.views.builders import (
     DynamicTableViewBuilder,
     DynamicChartViewBuilder,
     DynamicMetricCardsBuilder,
+    DynamicGridViewBuilder,
+    DiagramViewBuilder,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["Conversational Agent API"])
@@ -51,6 +53,8 @@ view_registry = ViewRegistry()
 view_registry.register(DynamicTableViewBuilder(semantic_service))
 view_registry.register(DynamicChartViewBuilder())
 view_registry.register(DynamicMetricCardsBuilder())
+view_registry.register(DynamicGridViewBuilder(semantic_service))
+view_registry.register(DiagramViewBuilder())
 logger.info("Axora bootstrap: view registry ready.")
 
 # Initialize Tool Registry

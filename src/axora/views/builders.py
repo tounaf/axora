@@ -74,6 +74,10 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
         )
 
 
+_DIAGRAM_TYPES = {"flowchart", "er", "org", "sequence", "graph"}
+_GRID_ROLES = {"title", "subtitle", "badge", "image", "meta"}
+
+
 class DynamicChartViewBuilder(ViewBuilderInterface):
     """Generates charts (bar, pie/camembert, donut, line/courbe temporelle) dynamically from aggregated data."""
 
@@ -84,7 +88,7 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
     def build(
         self,
         data: Any,
-        chart_type: str = "bar",  # "bar", "pie", "donut", "line"
+        chart_type: str = "bar",  # "bar", "pie", "donut", "line", "area", "stacked_bar", "scatter", "heatmap"
         title: str = "Statistiques",
         description: str | None = None,
         x_label: str = "Catégorie",
@@ -92,6 +96,7 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
         **kwargs: Any
     ) -> ViewPayload:
         raw_series = data if isinstance(data, list) else data.get("series", []) if isinstance(data, dict) else []
+        raw_groups = data.get("series_groups", []) if isinstance(data, dict) else []
 
         palette = [
             "#1d4ed8", "#0284c7", "#10b981", "#f59e0b",
@@ -120,6 +125,23 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
                     "color": color,
                 })
 
+        # Multi-series groups (stacked_bar, scatter, line multi-lignes) — V2
+        formatted_groups = []
+        for g_idx, group in enumerate(raw_groups):
+            if not isinstance(group, dict):
+                continue
+            points = []
+            for p_idx, point in enumerate(group.get("points", []) or []):
+                if isinstance(point, dict):
+                    x = point.get("x", point.get("label", p_idx))
+                    y = point.get("y", point.get("value", 0))
+                    points.append({"x": str(x), "y": float(y) if isinstance(y, (int, float)) else 0})
+            formatted_groups.append({
+                "name": str(group.get("name") or f"Série {g_idx + 1}"),
+                "color": group.get("color") or palette[g_idx % len(palette)],
+                "points": points,
+            })
+
         return ViewPayload(
             view_type="chart",
             title=title,
@@ -129,6 +151,7 @@ class DynamicChartViewBuilder(ViewBuilderInterface):
                 "x_label": x_label,
                 "y_label": y_label,
                 "series": formatted_series,
+                "series_groups": formatted_groups,
                 "total": sum(s["value"] for s in formatted_series),
             },
         )
@@ -172,4 +195,169 @@ class DynamicMetricCardsBuilder(ViewBuilderInterface):
             title=title,
             description=description,
             data={"cards": formatted_cards},
+        )
+
+
+class DiagramViewBuilder(ViewBuilderInterface):
+    """Renders business diagrams (Mermaid source or nodes/edges graph).
+
+    The LLM supplies a Mermaid `source` string for flowchart/er/org/
+    sequence diagrams, or `nodes`/`edges` for free-form graphs rendered
+    by a graph engine. The frontend validates and renders; invalid
+    Mermaid falls back to displaying the source.
+    """
+
+    @property
+    def view_type(self) -> str:
+        return "diagram"
+
+    def build(
+        self,
+        data: Any,
+        diagram_type: str = "flowchart",
+        title: str = "Diagramme",
+        description: str | None = None,
+        **kwargs: Any
+    ) -> ViewPayload:
+        if not isinstance(data, dict):
+            data = {}
+
+        dtype = str(data.get("diagram_type") or diagram_type or "flowchart")
+        if dtype not in _DIAGRAM_TYPES:
+            dtype = "flowchart"
+
+        payload: dict[str, Any] = {"diagram_type": dtype}
+        source = data.get("source")
+        if source:
+            payload["source"] = str(source)
+        if dtype == "graph":
+            payload["nodes"] = data.get("nodes") or []
+            payload["edges"] = data.get("edges") or []
+
+        return ViewPayload(
+            view_type="diagram",
+            title=title or str(data.get("title") or "Diagramme"),
+            description=description,
+            data=payload,
+        )
+
+
+class DynamicGridViewBuilder(ViewBuilderInterface):
+    """Renders records as a responsive card grid for visual browsing.
+
+    Accepts either raw records (columns/roles deduced) or an explicit
+    {columns: [{key,label,role}], rows: [...]} payload. Each card is
+    resolved to {title, subtitle, badges, meta, image} for simple
+    frontend rendering.
+    """
+
+    _TITLE_KEYS = ("nom", "name", "title", "libelle", "prenom", "label")
+    _IMAGE_KEYS = ("image", "photo", "img", "avatar", "picture", "url")
+
+    def __init__(self, semantic_service: SemanticModelService | None = None) -> None:
+        self._semantic = semantic_service
+
+    @property
+    def view_type(self) -> str:
+        return "grid"
+
+    def _deduce_columns(self, records: list[dict[str, Any]], entity: str | None) -> list[dict[str, Any]]:
+        if not records:
+            return []
+        entity_def = self._semantic.get_entity_details(entity) if (self._semantic and entity) else None
+        columns = []
+        title_used = False
+        for key, value in records[0].items():
+            key_lower = key.lower()
+            attr_def = entity_def.attributes.get(key) if entity_def else None
+            role = "meta"
+            if not title_used and isinstance(value, str) and key_lower in self._TITLE_KEYS:
+                role, title_used = "title", True
+            elif any(tok in key_lower for tok in self._IMAGE_KEYS):
+                role = "image"
+            elif attr_def and attr_def.allowed_values:
+                role = "badge"
+            elif isinstance(value, list):
+                role = "badge"
+            columns.append({
+                "key": key,
+                "label": (attr_def.label if attr_def and attr_def.label else None) or _humanize(key),
+                "role": role,
+            })
+        # Fallback: first string column becomes title
+        if not title_used:
+            for col in columns:
+                if col["role"] == "meta":
+                    first_val = records[0].get(col["key"])
+                    if isinstance(first_val, str):
+                        col["role"] = "title"
+                        break
+        return columns
+
+    @staticmethod
+    def _cell_text(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, (dict, list)):
+            return ""
+        return str(value)
+
+    def build(
+        self,
+        data: Any,
+        title: str = "Grille",
+        description: str | None = None,
+        entity_name: str | None = None,
+        **kwargs: Any
+    ) -> ViewPayload:
+        records: list[dict[str, Any]] = []
+        columns: list[dict[str, Any]] = []
+
+        if isinstance(data, dict):
+            records = data.get("rows") or data.get("records") or []
+            columns = data.get("columns") or []
+            entity_name = entity_name or data.get("entity")
+        elif isinstance(data, list):
+            records = data
+
+        if not columns:
+            columns = self._deduce_columns(records, entity_name)
+        else:
+            columns = [
+                {**c, "role": c.get("role") if c.get("role") in _GRID_ROLES else "meta"}
+                for c in columns if isinstance(c, dict) and c.get("key")
+            ]
+
+        cards = []
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            card: dict[str, Any] = {"title": "", "subtitle": "", "badges": [], "meta": [], "image": None}
+            badge_count = 0
+            for col in columns:
+                role = col.get("role", "meta")
+                text = self._cell_text(rec.get(col["key"]))
+                if not text:
+                    continue
+                if role == "title" and not card["title"]:
+                    card["title"] = text
+                elif role == "subtitle" and not card["subtitle"]:
+                    card["subtitle"] = text
+                elif role == "badge" and badge_count < 4:
+                    card["badges"].append({"label": col.get("label") or col["key"], "value": text})
+                    badge_count += 1
+                elif role == "image" and not card["image"]:
+                    card["image"] = text
+                elif role == "meta":
+                    card["meta"].append({"label": col.get("label") or col["key"], "value": text})
+            if not card["title"]:
+                # First non-empty meta value as fallback title
+                card["title"] = next((m["value"] for m in card["meta"]), "Enregistrement")
+            cards.append(card)
+
+        return ViewPayload(
+            view_type="grid",
+            title=title,
+            description=description or f"{len(cards)} élément(s)",
+            data={"cards": cards, "total_count": len(cards)},
         )

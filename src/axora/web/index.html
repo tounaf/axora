@@ -8,6 +8,9 @@
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <!-- Marked Markdown Parser -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- Vendored chart & diagram libs (offline-first) -->
+  <script defer src="/static/vendor/echarts.min.js"></script>
+  <script defer src="/static/vendor/mermaid.min.js"></script>
   <!-- Tailwind Configuration -->
   <script>
     tailwind.config = {
@@ -539,6 +542,7 @@
       const renderedHtml = marked.parse(markdownResponse);
 
             let viewHtml = '';
+            const dynViewIds = [];
       if (viewData && viewData.view_type === 'table' && viewData.data) {
         const cols = viewData.data.columns || [];
         const rows = viewData.data.rows || [];
@@ -576,53 +580,56 @@
           </div>
         `;
       } else if (viewData && viewData.view_type === 'chart' && viewData.data) {
-        const series = viewData.data.series || [];
-        const chartType = viewData.data.chart_type || 'bar';
-        const maxVal = Math.max(...series.map(s => s.value), 1);
-        const total = series.reduce((sum, s) => sum + s.value, 0) || 1;
-
-        if (chartType === 'bar') {
-          viewHtml = `
-            <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
-              <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
-                <span>${escapeHtml(viewData.title || 'Graphique en barres')}</span>
-                <span class="text-[11px] text-slate-400 font-normal">Total: ${total}</span>
-              </div>
-              <div class="space-y-2">
-                ${series.map(s => `
-                  <div>
-                    <div class="flex justify-between text-xs font-medium text-slate-700 mb-1">
-                      <span>${escapeHtml(s.label)}</span>
-                      <span class="font-bold">${s.value}</span>
-                    </div>
-                    <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                      <div class="h-full rounded-full transition-all duration-500" style="width: ${Math.round((s.value/maxVal)*100)}%; background-color: ${s.color || '#1d4ed8'};"></div>
-                    </div>
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'chart', payload: viewData };
+        dynViewIds.push(uid);
+        viewHtml = `
+          <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
+            <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
+              <span>${escapeHtml(viewData.title || 'Graphique')}</span>
+              ${viewData.description ? `<span class="text-[11px] text-slate-400 font-normal">${escapeHtml(viewData.description)}</span>` : ''}
+            </div>
+            <div id="${uid}" style="height:300px; width:100%"></div>
+          </div>
+        `;
+      } else if (viewData && viewData.view_type === 'diagram' && viewData.data) {
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'diagram', payload: viewData };
+        dynViewIds.push(uid);
+        viewHtml = `
+          <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
+            <div class="text-xs font-bold text-slate-900 border-b pb-2">
+              <span>${escapeHtml(viewData.title || 'Diagramme')}</span>
+            </div>
+            <div id="${uid}" class="axora-diagram overflow-x-auto"></div>
+          </div>
+        `;
+      } else if (viewData && viewData.view_type === 'grid' && viewData.data) {
+        const cards = viewData.data.cards || [];
+        viewHtml = `
+          <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
+            <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
+              <span>${escapeHtml(viewData.title || 'Grille')}</span>
+              <span class="text-[11px] text-slate-400 font-normal">${cards.length} élément(s)</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              ${cards.map(c => `
+                <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50 hover:shadow-sm transition">
+                  ${c.image ? `<img src="${escapeHtml(c.image)}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
+                  <div class="p-3 space-y-1.5">
+                    <div class="text-xs font-bold text-slate-900 leading-snug">${escapeHtml(c.title || '—')}</div>
+                    ${c.subtitle ? `<div class="text-[11px] text-slate-500">${escapeHtml(c.subtitle)}</div>` : ''}
+                    ${c.badges && c.badges.length ? `<div class="flex flex-wrap gap-1 pt-0.5">${c.badges.map(b => `<span class="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 rounded">${escapeHtml(b.label)} : ${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
+                    ${c.meta && c.meta.length ? `<div class="space-y-0.5 pt-1">${c.meta.slice(0,4).map(m => `<div class="text-[10px] text-slate-500"><span class="text-slate-400">${escapeHtml(m.label)} :</span> ${escapeHtml(m.value)}</div>`).join('')}</div>` : ''}
                   </div>
-                `).join('')}
-              </div>
-            </div>
-          `;
-        } else if (chartType === 'donut' || chartType === 'pie') {
-          viewHtml = `
-            <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
-              <div class="text-xs font-bold text-slate-900 border-b pb-2">
-                <span>${escapeHtml(viewData.title || 'Camembert')}</span>
-              </div>
-              <div class="flex flex-wrap items-center justify-around gap-4 py-2">
-                <div class="space-y-2">
-                  ${series.map(s => `
-                    <div class="flex items-center gap-2 text-xs">
-                      <span class="w-3 h-3 rounded-full" style="background-color: ${s.color || '#1d4ed8'};"></span>
-                      <span class="text-slate-700 font-medium">${escapeHtml(s.label)} :</span>
-                      <strong class="text-slate-900 font-mono">${s.value} (${Math.round((s.value/total)*100)}%)</strong>
-                    </div>
-                  `).join('')}
                 </div>
-              </div>
+              `).join('')}
             </div>
-          `;
-        }
+          </div>
+        `;
+
       } else if (viewData && viewData.view_type === 'metric_cards' && viewData.data) {
         const cards = viewData.data.cards || [];
         viewHtml = `
@@ -662,6 +669,7 @@
         </div>
       `;
       stream.appendChild(div);
+      dynViewIds.forEach(uid => initDynamicView(uid));
       scrollToBottom();
     }
 
@@ -679,8 +687,119 @@
       area.scrollTop = area.scrollHeight;
     }
 
+    // === AX-11 : vues dynamiques (ECharts + Mermaid, vendor local) ===
+    function initDynamicView(uid) {
+      const entry = (window.__axoraDynViews || {})[uid];
+      const el = document.getElementById(uid);
+      if (!entry || !el) return;
+      try {
+        if (entry.kind === 'chart') renderEChartsView(el, entry.payload);
+        else if (entry.kind === 'diagram') renderMermaidView(el, entry.payload);
+      } catch (e) {
+        el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Visualisation indisponible.</div>';
+      }
+    }
+
+    function renderEChartsView(el, viewData) {
+      if (typeof echarts === 'undefined') {
+        el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Bibliothèque de graphiques non chargée.</div>';
+        return;
+      }
+      const d = viewData.data || {};
+      const chartType = d.chart_type || 'bar';
+      const series = d.series || [];
+      const groups = d.series_groups || [];
+      const chart = echarts.init(el, null, { renderer: 'canvas' });
+
+      let option;
+      const isPie = chartType === 'pie' || chartType === 'donut';
+      const isTimeSeries = chartType === 'line' || chartType === 'area';
+
+      if (isPie) {
+        option = {
+          tooltip: { trigger: 'item' },
+          legend: { bottom: 0, textStyle: { fontSize: 11 } },
+          series: [{
+            type: 'pie',
+            radius: chartType === 'donut' ? ['45%', '72%'] : ['0%', '72%'],
+            center: ['50%', '44%'],
+            data: series.map(s => ({ name: s.label, value: s.value, itemStyle: { color: s.color } })),
+            label: { fontSize: 11 },
+          }],
+        };
+      } else if (groups.length) {
+        // Multi-series : line/area/scatter/stacked_bar
+        const cats = [...new Set(groups.flatMap(g => (g.points || []).map(p => p.x)))];
+        const etype = chartType === 'scatter' ? 'scatter'
+          : chartType === 'stacked_bar' ? 'bar'
+          : isTimeSeries ? 'line' : 'bar';
+        option = {
+          tooltip: { trigger: 'axis' },
+          legend: { bottom: 0, textStyle: { fontSize: 11 } },
+          grid: { left: 50, right: 20, top: 30, bottom: 40 },
+          xAxis: { type: 'category', data: cats, axisLabel: { fontSize: 10, rotate: cats.length > 8 ? 35 : 0 } },
+          yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+          series: groups.map(g => ({
+            name: g.name,
+            type: etype,
+            data: g.points.map(p => [p.x, p.y]),
+            itemStyle: { color: g.color },
+            stack: chartType === 'stacked_bar' ? 'total' : undefined,
+            areaStyle: chartType === 'area' ? {} : undefined,
+            smooth: isTimeSeries,
+          })),
+        };
+      } else {
+        const etype = isTimeSeries ? 'line' : 'bar';
+        option = {
+          tooltip: { trigger: 'axis' },
+          grid: { left: 55, right: 20, top: 30, bottom: 45 },
+          xAxis: { type: 'category', data: series.map(s => s.label), axisLabel: { fontSize: 10, rotate: series.length > 8 ? 35 : 0 } },
+          yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+          series: [{
+            type: etype,
+            data: series.map(s => ({ value: s.value, itemStyle: { color: s.color } })),
+            itemStyle: { color: series[0] && series[0].color },
+            areaStyle: chartType === 'area' ? {} : undefined,
+            smooth: isTimeSeries,
+            barMaxWidth: 48,
+          }],
+        };
+      }
+      chart.setOption(option);
+      window.addEventListener('resize', () => chart.resize());
+    }
+
+    async function renderMermaidView(el, viewData) {
+      const d = viewData.data || {};
+      if (d.diagram_type === 'graph' && (d.nodes || []).length) {
+        // Graphe libre : rendu simple en texte structuré en attendant Cytoscape (V2)
+        const edges = d.edges || [];
+        el.innerHTML = `<div class="text-[11px] text-slate-600 space-y-1">
+          <div class="font-semibold text-slate-500 mb-1">${d.nodes.length} nœud(s), ${edges.length} relation(s)</div>
+          ${d.nodes.map(n => `<div>• ${escapeHtml(n.label || n.id || n.name || '')}</div>`).join('')}
+        </div>`;
+        return;
+      }
+      const source = d.source;
+      if (!source) { el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Diagramme vide.</div>'; return; }
+      if (typeof mermaid === 'undefined') {
+        el.innerHTML = `<pre class="text-[10px] text-slate-500 bg-slate-50 p-3 rounded-lg overflow-x-auto">${escapeHtml(source)}</pre>`;
+        return;
+      }
+      try {
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', fontSize: 13 });
+        const id = 'mmd-' + Math.random().toString(36).slice(2);
+        const { svg } = await mermaid.render(id, source);
+        el.innerHTML = svg;
+      } catch (e) {
+        el.innerHTML = `<div class="text-[11px] text-amber-600 mb-1">Syntaxe du diagramme invalide — source affichée :</div>
+          <pre class="text-[10px] text-slate-500 bg-slate-50 p-3 rounded-lg overflow-x-auto">${escapeHtml(source)}</pre>`;
+      }
+    }
+
     function escapeHtml(str) {
-      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(str ?? '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
   </script>
 </body>

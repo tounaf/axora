@@ -5,7 +5,9 @@ from axora.main import app
 from axora.semantic.service import SemanticModelService
 from axora.tools.render_view import RenderViewTool
 from axora.views.builders import (
+    DiagramViewBuilder,
     DynamicChartViewBuilder,
+    DynamicGridViewBuilder,
     DynamicMetricCardsBuilder,
     DynamicTableViewBuilder,
 )
@@ -164,3 +166,86 @@ def test_dynamic_metric_cards_builder_with_trends():
     assert payload.data["cards"][0]["label"] == "Membres Actifs"
     assert payload.data["cards"][0]["trend"] == "+2 ce mois"
     assert payload.data["cards"][0]["status"] == "success"
+
+
+def test_diagram_view_builder_mermaid():
+    builder = DiagramViewBuilder()
+    payload = builder.build(
+        {"diagram_type": "flowchart", "source": "flowchart LR\n  A --> B"},
+        title="Cycle de vie",
+    )
+    assert payload.view_type == "diagram"
+    assert payload.data["diagram_type"] == "flowchart"
+    assert "A --> B" in payload.data["source"]
+
+
+def test_diagram_view_builder_invalid_type_falls_back():
+    builder = DiagramViewBuilder()
+    payload = builder.build({"diagram_type": "mindmap", "source": "x"})
+    assert payload.data["diagram_type"] == "flowchart"
+
+
+def test_diagram_view_builder_graph_nodes_edges():
+    builder = DiagramViewBuilder()
+    payload = builder.build({
+        "diagram_type": "graph",
+        "nodes": [{"id": "n1", "label": "A"}],
+        "edges": [{"source": "n1", "target": "n2"}],
+    })
+    assert payload.data["diagram_type"] == "graph"
+    assert payload.data["nodes"][0]["id"] == "n1"
+
+
+def test_grid_view_builder_deduces_roles():
+    semantic_service = SemanticModelService.from_yaml(YAML_PATH)
+    builder = DynamicGridViewBuilder(semantic_service)
+    records = [
+        {"nom": "Rakoto", "prenom": "Jean", "sexe": "HOMME", "age": 32},
+        {"nom": "Rasoa", "prenom": "Marie", "sexe": "FEMME", "age": 28},
+    ]
+    payload = builder.build(records, entity_name="Membre", title="Membres")
+    assert payload.view_type == "grid"
+    assert payload.data["total_count"] == 2
+    card = payload.data["cards"][0]
+    assert card["title"] == "Rakoto"
+    assert card["badges"], "sexe should become a badge (allowed_values)"
+
+
+def test_grid_view_builder_explicit_columns():
+    builder = DynamicGridViewBuilder()
+    payload = builder.build({
+        "columns": [
+            {"key": "nom", "label": "Nom", "role": "title"},
+            {"key": "prix", "label": "Prix", "role": "meta"},
+            {"key": "statut", "label": "Statut", "role": "badge"},
+        ],
+        "rows": [{"nom": "Tôle", "prix": "18 000", "statut": "en stock"}],
+    })
+    card = payload.data["cards"][0]
+    assert card["title"] == "Tôle"
+    assert card["badges"] == [{"label": "Statut", "value": "en stock"}]
+    assert card["meta"] == [{"label": "Prix", "value": "18 000"}]
+
+
+def test_chart_view_builder_series_groups():
+    builder = DynamicChartViewBuilder()
+    payload = builder.build(
+        {
+            "series": [{"label": "T1", "value": 10}],
+            "series_groups": [
+                {"name": "Canal A", "points": [{"x": "T1", "y": 5}, {"x": "T2", "y": 7}]},
+            ],
+        },
+        chart_type="stacked_bar",
+    )
+    assert payload.data["chart_type"] == "stacked_bar"
+    group = payload.data["series_groups"][0]
+    assert group["name"] == "Canal A"
+    assert group["points"] == [{"x": "T1", "y": 5.0}, {"x": "T2", "y": 7.0}]
+
+
+def test_api_view_types_endpoint_includes_new_types():
+    response = client.get("/api/v1/views/types")
+    assert response.status_code == 200
+    types = response.json()["view_types"]
+    assert {"table", "chart", "metric_cards", "grid", "diagram"} <= set(types)

@@ -1,0 +1,297 @@
+model:
+  name: devinbox_school
+  version: 1.0.0
+  description: Modèle de gestion des écolages et des inscriptions de Devinbox School
+  entities:
+    Classe:
+      description: Classe de l'établissement
+      label: null
+      storage:
+        table: classe
+        id: id
+        id_type: uuid
+      attributes:
+        nom:
+          column: nom
+          type: string
+          description: 'Nom de la classe (ex: CM2 A, 6ème B)'
+          label: null
+          allowed_values: null
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+      synonyms:
+      - classe
+      relationships:
+        inscriptions:
+          target: Inscription
+          cardinality: one-to-many
+          through: null
+          column: null
+        niveau:
+          target: NiveauEtudes
+          cardinality: many-to-one
+          through: null
+          column: niveau_id
+      standard_types: null
+    Eleve:
+      description: Élève inscrit dans l'établissement
+      label: null
+      storage:
+        table: eleve
+        id: id
+        id_type: uuid
+      attributes:
+        prenom:
+          column: prenom
+          type: string
+          description: Prénom de l'élève
+          label: null
+          allowed_values: null
+        nom:
+          column: nom
+          type: string
+          description: Nom de l'élève
+          label: null
+          allowed_values: null
+        telephone:
+          column: telephone
+          type: string
+          description: Numéro de téléphone de contact
+          label: null
+          allowed_values: null
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+        matricule:
+          column: matricule
+          type: string
+          description: Matricule de l'élève
+          label: null
+          allowed_values: null
+        date_naissance:
+          column: date_naissance
+          type: date
+          description: Date de naissance
+          label: null
+          allowed_values: null
+      synonyms:
+      - élève
+      - eleve
+      - étudiant
+      relationships:
+        inscriptions:
+          target: Inscription
+          cardinality: one-to-many
+          through: null
+          column: null
+      standard_types: null
+    AnneeScolaire:
+      description: Période académique
+      label: null
+      storage:
+        table: annee_scolaire
+        id: id
+        id_type: uuid
+      attributes:
+        est_active:
+          column: est_active
+          type: boolean
+          description: Indique si c'est l'année active
+          label: null
+          allowed_values: null
+        date_fin:
+          column: date_fin
+          type: date
+          description: Date de fin
+          label: null
+          allowed_values: null
+        libelle:
+          column: libelle
+          type: string
+          description: 'Libellé de l''année scolaire (ex: 2024-2025)'
+          label: null
+          allowed_values: null
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+        date_debut:
+          column: date_debut
+          type: date
+          description: Date de début
+          label: null
+          allowed_values: null
+      synonyms:
+      - année scolaire
+      - annee scolaire
+      relationships:
+        inscriptions:
+          target: Inscription
+          cardinality: one-to-many
+          through: null
+          column: null
+      standard_types: null
+    Paiement:
+      description: Versement d'écolage et reçu de paiement
+      label: null
+      storage:
+        table: paiement
+        id: id
+        id_type: uuid
+      attributes:
+        modalite:
+          column: modalite
+          type: string
+          description: Modalité de versement (Unique, Trimestriel, Mensuel)
+          label: null
+          allowed_values: null
+        mode_paiement:
+          column: mode_paiement
+          type: string
+          description: Mode de règlement (Espèces, Mobile Money, Virement, Chèque)
+          label: null
+          allowed_values: null
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+        date_paiement:
+          column: date_paiement
+          type: date
+          description: Date du versement
+          label: null
+          allowed_values: null
+        numero_recu:
+          column: numero_recu
+          type: string
+          description: Numéro unique de reçu
+          label: null
+          allowed_values: null
+        montant:
+          column: montant
+          type: decimal
+          description: Montant versé
+          label: null
+          allowed_values: null
+      synonyms:
+      - paiement
+      - versement
+      - reçu
+      relationships:
+        inscription:
+          target: Inscription
+          cardinality: many-to-one
+          through: null
+          column: inscription_id
+      standard_types: null
+    Inscription:
+      description: Inscription d'un élève dans une classe pour une année scolaire
+        avec suivi financier
+      label: null
+      storage:
+        table: inscription
+        id: id
+        id_type: uuid
+      attributes:
+        montant_paye:
+          column: montant_paye
+          type: decimal
+          description: Montant total versé
+          label: null
+          allowed_values: null
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+        montant_total:
+          column: montant_total
+          type: decimal
+          description: Montant total dû
+          label: null
+          allowed_values: null
+        reste_a_payer:
+          column: reste_a_payer
+          type: decimal
+          description: Reste à payer
+          label: null
+          allowed_values: null
+        statut_paiement:
+          column: statut_paiement
+          type: string
+          description: Statut du paiement (Soldé, Partiel, En retard)
+          label: null
+          allowed_values: null
+      synonyms:
+      - inscription
+      relationships:
+        paiements:
+          target: Paiement
+          cardinality: one-to-many
+          through: null
+          column: null
+        classe:
+          target: Classe
+          cardinality: many-to-one
+          through: null
+          column: classe_id
+        eleve:
+          target: Eleve
+          cardinality: many-to-one
+          through: null
+          column: eleve_id
+        annee_scolaire:
+          target: AnneeScolaire
+          cardinality: many-to-one
+          through: null
+          column: annee_scolaire_id
+      standard_types: null
+    NiveauEtudes:
+      description: Niveau d'études et tarif d'écolage associé
+      label: null
+      storage:
+        table: niveau_etudes
+        id: id
+        id_type: uuid
+      attributes:
+        id:
+          column: id
+          type: uuid
+          description: Identifiant unique
+          label: null
+          allowed_values: null
+        nom:
+          column: nom
+          type: string
+          description: 'Nom du niveau d''études (ex: Primaire, Collège, Lycée)'
+          label: null
+          allowed_values: null
+        tarif_ecolage:
+          column: tarif_ecolage
+          type: decimal
+          description: Tarif d'écolage pour ce niveau
+          label: null
+          allowed_values: null
+      synonyms:
+      - niveau
+      - niveau d'études
+      relationships:
+        classes:
+          target: Classe
+          cardinality: one-to-many
+          through: null
+          column: null
+      standard_types: null
+  business_rules: []

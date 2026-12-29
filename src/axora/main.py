@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from axora.api.routes import router as api_router
@@ -25,6 +26,11 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+# Static assets (vendored JS libs: echarts, mermaid) — offline-first
+WEB_DIR = Path("src/axora/web")
+if WEB_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 HTML_PATH = Path("src/axora/web/index.html")
 
