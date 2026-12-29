@@ -1,0 +1,85 @@
+# Eval Église — base fvavitao_identity (MySQL :3308), API attendue sur :8001
+# Ground truth relevé en SQL direct (2026-12-28) :
+#   membre=206, fiangonana=9, association=52, evenement=10, groupe=6,
+#   cotisation=12, presence=163, role_assignment=12, type_evenement=8,
+#   don=0, media=0, sous_groupe=0, note=2, evenement_note=2,
+#   membre_association=234, role=10, permission=73
+domain: eglise
+description: Gestion paroissiale — lookups, agrégations, rôles, suivi
+default_base_url: http://127.0.0.1:8001
+questions:
+  - id: egl-01
+    question: "Combien de membres au total ?"
+    session: e1
+    expect:
+      contains_any: ["206"]
+
+  - id: egl-02
+    question: "Combien de paroisses (fiangonana) ?"
+    session: e2
+    expect:
+      contains_any: ["9"]
+
+  - id: egl-03
+    question: "Combien d'événements organisés ?"
+    session: e3
+    expect:
+      contains_any: ["10"]
+
+  - id: egl-04
+    question: "Combien de groupes existent ?"
+    session: e4
+    expect:
+      contains_any: ["6"]
+
+  - id: egl-05
+    question: "Combien de cotisations enregistrées ?"
+    session: e5
+    expect:
+      contains_any: ["12"]
+
+  - id: egl-06
+    question: "Combien de présences enregistrées ?"
+    session: e6
+    expect:
+      contains_any: ["163"]
+
+  - id: egl-07
+    question: "Liste les types d'événements"
+    session: e7
+    expect:
+      min_response_length: 30
+
+  - id: egl-08
+    question: "Combien d'associations ?"
+    session: e8
+    expect:
+      contains_any: ["52"]
+
+  - id: egl-09
+    question: "Qui est le président de l'association ?"
+    session: e9
+    note: "Question rôle — réponse acceptable même si ask_user/refus poli"
+    expect:
+      min_response_length: 20
+
+  - id: egl-10
+    question: "Y a-t-il des dons enregistrés ?"
+    session: e10
+    note: "Table don vide (0 ligne) — la réponse honnête est 'aucun'"
+    expect:
+      contains_any: ["aucun", "0", "pas de don", "vide"]
+
+  # Session de suivi (AX-05) : même conversation_id
+  - id: egl-11
+    question: "Liste les membres de la première paroisse"
+    session: e11
+    expect:
+      min_response_length: 30
+
+  - id: egl-12
+    question: "et combien de membres au total dans cette paroisse ?"
+    session: e11
+    note: "Suite — doit réutiliser le contexte paroisse (AX-05)"
+    expect:
+      min_response_length: 10

@@ -273,13 +273,22 @@ en CI ou script local.
 
 ### Tâches
 
-- [ ] T8.1 — Format du jeu d'eval : YAML/JSON (`question`, `attendu`
-      regex/champs, `domaine`) dans `evals/`.
-- [ ] T8.2 — Seed eval : 10 questions POS (ventes.sql) + 10 questions
-      église (manifest_test) couvrant lookup, agrégation, rôle, date.
-- [ ] T8.3 — Runner `python -m axora.evals` ou script pytest dédié
-      (marqué `eval`, hors CI rapide).
-- [ ] T8.4 — Exécuter une baseline et consigner les scores ici.
+- [x] T8.1 — Format YAML dans `evals/` : `question`, `session` (regroupe les
+      suites de questions dans une même conversation), `expect`
+      (`contains_any`/`contains_all`/`not_contains`/`regex`/
+      `min_response_length`/`degraded_must_be_false`), `note`.
+- [x] T8.2 — Seed eval : `evals_pos.yaml` (12 questions, ground truth SQL
+      relevé : 6000 commandes, 80 produits, 300 clients, 168 commandes
+      juin 2026, CA 64,8 Md, produit dégénéré…) + `evals_eglise.yaml`
+      (12 questions : 206 membres, 9 fiangonana, 10 événements, suite
+      de suivi AX-05).
+- [x] T8.3 — Runner `evals/run_evals.py` : `--domain pos|eglise|all`,
+      `--base-url`, `--limit`, `--delay` (quota LLM), `--timeout`,
+      `--verbose` ; code de sortie = nb d'échecs (CI-friendly) ;
+      normalisation espaces/casse pour le matching.
+- [~] T8.4 — Baseline en cours : POS 12 questions sur :8011
+      (delay 60s → ~15 min), puis église sur :8001 (quota Gemini partagé,
+      séquentiel obligatoire). Résultats à consigner ci-dessous.
 
 ---
 

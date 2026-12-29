@@ -1,0 +1,86 @@
+# Eval POS — base ventes.sql (MadaStore), API attendue sur :8011
+# Ground truth relevé en SQL direct (2026-12-28) :
+#   sales_orders=6000, sales_order_items=30000, products=80, customers=300,
+#   payments=6000, distinct product_id vendus=1 (dégénéré), orders_2026=1975,
+#   orders_juin_2026=168, canaux PHONE=1516/STORE=1500/ONLINE=1493/MOBILE_APP=1491,
+#   CA total=64 844 133 888,59 ; CA 2026=21 343 076 992,30 ; panier moyen≈10 807 356
+#   top produit = Smart Television - Model 47 (60 000 unités)
+domain: pos_ventes
+description: Vente POS (dump client) — lookups, agrégations, dates, dégradé
+default_base_url: http://127.0.0.1:8011
+questions:
+  - id: pos-01
+    question: "Combien de commandes au total ?"
+    session: s1
+    expect:
+      contains_any: ["6 000", "6000", "six mille"]
+
+  - id: pos-02
+    question: "Combien de produits dans le catalogue ?"
+    session: s2
+    expect:
+      contains_any: ["80"]
+
+  - id: pos-03
+    question: "Combien de clients enregistrés ?"
+    session: s3
+    expect:
+      contains_any: ["300"]
+
+  - id: pos-04
+    question: "Quel est le chiffre d'affaires total ?"
+    session: s4
+    expect:
+      regex: "64[\\s\\u00a0]*844|64[.,]8"
+
+  - id: pos-05
+    question: "Combien de commandes ont été passées en juin 2026 ?"
+    session: s5
+    expect:
+      contains_any: ["168"]
+
+  - id: pos-06
+    question: "Par quels canaux de vente les commandes passent-elles ?"
+    session: s6
+    expect:
+      contains_all: ["PHONE", "STORE"]
+      min_response_length: 40
+
+  - id: pos-07
+    question: "Quel est le produit le plus vendu ?"
+    session: s7
+    expect:
+      contains_any: ["Smart Television", "Model 47"]
+
+  - id: pos-08
+    question: "Combien de produits distincts apparaissent dans les ventes ?"
+    session: s8
+    note: "Donnée dégénérée : 1 seul produit vendu — la réponse honnête doit le signaler (AX-06)"
+    expect:
+      contains_any: ["1", "un seul", "Smart Television"]
+      not_contains: ["80 produits", "80 distinct"]
+
+  - id: pos-09
+    question: "Quel est le montant moyen d'une commande ?"
+    session: s9
+    expect:
+      regex: "10[\\s\\u00a0]*807|10[.,]8|10 807 356|10807355"
+
+  - id: pos-10
+    question: "Combien de commandes via le canal PHONE ?"
+    session: s10
+    expect:
+      contains_any: ["1 516", "1516"]
+
+  - id: pos-11
+    question: "Liste les canaux de vente avec leur chiffre d'affaires"
+    session: s11
+    expect:
+      contains_all: ["PHONE", "ONLINE"]
+      regex: "16[\\s\\u00a0]*[0-9]{3}"
+
+  - id: pos-12
+    question: "Combien de paiements ont été enregistrés ?"
+    session: s12
+    expect:
+      contains_any: ["6 000", "6000"]
