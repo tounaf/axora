@@ -29,7 +29,7 @@ def manifest(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_disabled_by_default(manifest, monkeypatch):
     monkeypatch.setattr(settings, "SCHEMA_EVOLUTION_ENABLED", False)
-    out = await EvolveSchemaTool().execute({"changes": {"add_entities": {}}})
+    out = await EvolveSchemaTool().execute({"changes": {"add_entities": {}}, "confirmed": True})
     assert out.status == "error" and out.error_code == "SCHEMA_EVOLUTION_DISABLED"
 
 
@@ -42,7 +42,7 @@ async def test_additive_entity_and_versioning(manifest):
             "attributes": {"montant": {"column": "montant", "type": "number"}},
             "synonyms": ["bourse"], "relationships": {},
         }}},
-        "apply_to_db": False,
+        "apply_to_db": False, "confirmed": True,
     })
     assert out.status == "success", out.message
     assert out.data["version"] == "1.1"
@@ -56,12 +56,12 @@ async def test_additive_entity_and_versioning(manifest):
 async def test_rejects_duplicate_and_unknown_target(manifest):
     out = await EvolveSchemaTool().execute({
         "changes": {"add_entities": {"Eleves": {"description": "x", "storage": {"table": "e", "id": "id"}, "attributes": {}, "synonyms": [], "relationships": {}}}},
-        "apply_to_db": False,
+        "apply_to_db": False, "confirmed": True,
     })
     assert out.status == "error" and "already exists" in out.message
 
     out2 = await EvolveSchemaTool().execute({
         "changes": {"add_attributes": {"Ghost": {"x": {"column": "x", "type": "string"}}}},
-        "apply_to_db": False,
+        "apply_to_db": False, "confirmed": True,
     })
     assert out2.status == "error"

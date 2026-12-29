@@ -77,6 +77,10 @@ class EvolveSchemaTool:
                     "type": "boolean",
                     "description": "Apply the schema migration to the database (default true).",
                 },
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "Must be true only after the user explicitly confirmed the proposed schema change in business terms.",
+                },
             },
             "required": ["changes"],
         }
@@ -93,6 +97,16 @@ class EvolveSchemaTool:
                 ),
             )
 
+        if arguments.get("confirmed") is not True:
+            return ToolResult(
+                status="error",
+                error_code="CONFIRMATION_REQUIRED",
+                message=(
+                    "Schema evolution requires explicit user confirmation. "
+                    "Describe the change in business terms, get a clear yes, "
+                    "then retry with confirmed=true."
+                ),
+            )
         changes = arguments.get("changes")
         if not isinstance(changes, dict) or not changes:
             return ToolResult(status="error", error_code="EMPTY_CHANGES",

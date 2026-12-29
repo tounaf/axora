@@ -29,7 +29,7 @@ VALID = {
 @pytest.mark.asyncio
 async def test_design_model_validates_and_summarizes(tmp_path):
     tool = DesignModelTool()
-    out = await tool.execute({"manifest": VALID, "save_path": str(tmp_path / "m.yaml")})
+    out = await tool.execute({"manifest": VALID, "save_path": str(tmp_path / "m.yaml"), "confirmed": True})
     assert out.status == "success"
     assert out.data["valid"] is True
     assert out.data["entity_count"] == 2

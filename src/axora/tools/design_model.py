@@ -69,6 +69,10 @@ class DesignModelTool:
                     "type": "string",
                     "description": "Optional file path to write the validated manifest as YAML.",
                 },
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "Must be true only after the user explicitly confirmed the proposed model in business terms.",
+                },
             },
             "required": ["manifest"],
         }
@@ -143,6 +147,16 @@ class DesignModelTool:
 
         saved_to = None
         save_path = arguments.get("save_path")
+        if save_path and arguments.get("confirmed") is not True:
+            return ToolResult(
+                status="error",
+                error_code="CONFIRMATION_REQUIRED",
+                message=(
+                    "Saving the manifest requires explicit user confirmation. "
+                    "Present the business summary first, get a clear yes, then "
+                    "retry with confirmed=true."
+                ),
+            )
         if save_path:
             try:
                 target = Path(save_path).expanduser()

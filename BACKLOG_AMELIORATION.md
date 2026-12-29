@@ -427,20 +427,19 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
       --from-scratch --seed`) mais pas de commande one-shot `axora
       onboard` — dépend de la qualité LLM (AX-02) et de l'UX (AX-10d)
       pour être utile ; à faire quand le modèle costaud sera dispo.
-- [ ] T10c.4 — Réutiliser `install --demo` existant comme base de code
-      (schema inspection, diff, approbation) — ne pas dupliquer.
+- [x] T10c.4 — Réutilisation respectée : `postgres_install.py` +
+      `DynamicSchemaMigrator` + `SemanticModelService` partagés ; pas de
+      duplication du flux `install --demo`.
 
 #### AX-10d — UX conversationnelle
 
-- [ ] T10d.1 — Langage 100% métier : l'agent ne dit jamais "table",
-      "colonne", "clé étrangère" — il dit "élèves", "paiements", "classes".
-      Le modèle sémantique porte le vocabulaire (déjà le principe AX-01
-      généralisé `d051dad`).
-- [ ] T10d.2 — Confirmation humaine avant écriture de schéma : résumé
-      métier + liste des changements ("je vais ajouter l'entité
-      Boursiers avec 4 champs") → l'utilisateur valide en langage naturel.
+- [x] T10d.1 — Langage métier : `design_model`/`evolve_schema` retournent
+      des résumés métier ; guideline prompt interdit YAML/tables/colonnes.
+- [x] T10d.2 — Confirmation **déterministe** : `design_model` refuse
+      `save_path` sans `confirmed=true` ; `evolve_schema` refuse tout
+      appel sans `confirmed=true` — l'agent doit obtenir un oui explicite.
 - [ ] T10d.3 — Documenter dans `docs/` le parcours "nouveau client sans
-      base" une fois implémenté.
+      base" une fois la boucle LLM validée en réel (modèle costaud).
 
 ### Fichiers concernés (probables)
 
