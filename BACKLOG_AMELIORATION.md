@@ -286,9 +286,26 @@ en CI ou script local.
       `--base-url`, `--limit`, `--delay` (quota LLM), `--timeout`,
       `--verbose` ; code de sortie = nb d'échecs (CI-friendly) ;
       normalisation espaces/casse pour le matching.
-- [~] T8.4 — Baseline en cours : POS 12 questions sur :8011
-      (delay 60s → ~15 min), puis église sur :8001 (quota Gemini partagé,
-      séquentiel obligatoire). Résultats à consigner ci-dessous.
+- [x] T8.4 — Baseline POS exécutée (2026-12-29, :8011, delay 60s) :
+      **1/12 PASS** — mais décomposer honnêtement :
+
+      | Catégorie | Questions | Verdict |
+      |---|---|---|
+      | Quota Gemini (429 → Mock → degraded) | pos-06 → pos-12 (7) | infra, pas qualité — free tier ~500 req/jour ou TPM saturé par les gros prompts |
+      | Réponses fausses non dégradées | pos-01 "1 commande", pos-02 "1 produit", pos-03 "10 clients" | **vrai signal qualité** : l'agent déduit le count des lignes retournées au lieu de l'agrégat |
+      | Chiffre faux | pos-04 CA "65 145 875 400" vs SQL "64 844 133 888" (~0,5% d'écart) | **vrai signal** : probablement somme sur le mauvais champ (payments/items vs orders.total_amount) |
+      | Correct | pos-05 (168 commandes juin 2026) | PASS |
+
+      **Enseignements** :
+      1. Les evals consomment ~5-10 appels LLM/question → le free tier
+         Gemini ne peut pas faire une baseline complète ; il faut
+         `--delay 120+` ou un tier payant / autre provider.
+      2. Bug qualité réel à investiguer : counts erronés sur lookups
+         simples (pos-01/02/03) — l'agent semble compter les lignes
+         d'observation plutôt que utiliser `count`/`group_by`.
+      3. pos-04 : vérifier quel champ le LLM agrège pour le CA.
+      4. Prochaine baseline : relancer avec `--delay 120` ou quota payant,
+         et église (:8001) séquentiellement (quota partagé).
 
 ---
 
