@@ -39,6 +39,9 @@ def _bump_version(version: str) -> str:
 class EvolveSchemaTool:
     """Applies an additive delta to the semantic manifest and the DB schema."""
 
+    def __init__(self, semantic_service: SemanticModelService | None = None) -> None:
+        self._semantic_service = semantic_service
+
     @property
     def name(self) -> str:
         return "evolve_schema"
@@ -217,6 +220,18 @@ class EvolveSchemaTool:
                     data={"manifest_version": new_version, "backup": str(backup)},
                 )
 
+        # Hot-reload the in-memory semantic service so the running agent
+        # sees the new entities without a restart.
+        reloaded = False
+        if self._semantic_service is not None:
+            try:
+                self._semantic_service.reload(manifest_path)
+                from axora.data.dynamic_models import build_dynamic_tables
+                build_dynamic_tables(self._semantic_service)
+                reloaded = True
+            except Exception as exc:
+                logger.warning("evolve_schema: semantic service reload failed: %s", exc)
+
         return ToolResult(
             status="success",
             data={
@@ -226,6 +241,7 @@ class EvolveSchemaTool:
                 "backup": str(backup),
                 "entities": check.data.get("entities") if check.data else None,
                 "applied": applied,
+                "reloaded": reloaded,
             },
             message=(
                 f"Modèle enrichi : v{old_version} → v{new_version}. "

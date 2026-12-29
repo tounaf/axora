@@ -127,6 +127,12 @@ async def seed_model(
                     target_ids = record_ids.get(rel.target)
                     if target_ids:
                         row[rel.column] = target_ids[(idx - 1) % len(target_ids)]
+            # PK non autoincrémentée : fournir une valeur côté client
+            if pk_col not in row:
+                if entity.storage.id_type in ("uuid", "guid"):
+                    row[pk_col] = str(uuid.uuid4())
+                elif entity.storage.id_type == "string":
+                    row[pk_col] = f"{entity_name}-{idx}"
             result = await session.execute(insert(table).values(**row).returning(table.c[pk_col]))
             new_id = result.scalar_one()
             ids.append(new_id)

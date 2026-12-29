@@ -430,11 +430,25 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
       --from-scratch --seed [--seed-per-entity N]`. **Testé** :
       scolarite_seed2 → 16 enregistrements, FK 4/4 remplies (bug colonnes
       FK hors attributs corrigé).
-- [!] T10c.3 — Enchaînement : la chaîne existe en étapes
-      (chat `design_model` → `save_path` → `install-postgres
-      --from-scratch --seed`) mais pas de commande one-shot `axora
-      onboard` — dépend de la qualité LLM (AX-02) et de l'UX (AX-10d)
-      pour être utile ; à faire quand le modèle costaud sera dispo.
+- [x] T10c.3 — **Boucle onboarding prouvée en réel** (2026-12-29,
+      gemini-3.5-flash payant, :8016→:8017) : client "gestion des
+      paiements de scolarité" sans vocabulaire technique → interview
+      `ask_user` en langage métier → proposition 4 entités → confirmation
+      → `design_model` + `save_path` → `scolarite_manifest.yaml` (v1.0)
+      → `install-postgres --from-scratch --seed` → base `scolarite_live`
+      + API :8017 répondant en métier ("5 élèves, 5 classes").
+      Pas de commande one-shot `axora onboard` — la chaîne multi-tours
+      via `/api/v1/chat` suffit ; un wrapper CLI reste un nice-to-have.
+      Fix inclus : seed PK uuid (`generic_seed.py`) + hot-reload du
+      modèle après `evolve_schema` (`SemanticModelService.reload` +
+      rebuild tables — l'agent voit les nouvelles entités sans restart).
+      **Testé aussi** : "ajoute le suivi des parents" → proposition →
+      confirmation → v1.1 + table `parents` ; puis "ajoute les notes" →
+      v1.2 + table `notes` + requête immédiate OK (hot-reload).
+      Note : au 1er appel evolve_schema l'agent a répondu "non
+      disponible" sans appeler l'outil (le `confirmed` manquait
+      probablement) — au 2e essai explicite ça a marché. À surveiller :
+      la guideline pourrait insister sur retry après CONFIRMATION_REQUIRED.
 - [x] T10c.4 — Réutilisation respectée : `postgres_install.py` +
       `DynamicSchemaMigrator` + `SemanticModelService` partagés ; pas de
       duplication du flux `install --demo`.
@@ -446,8 +460,11 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
 - [x] T10d.2 — Confirmation **déterministe** : `design_model` refuse
       `save_path` sans `confirmed=true` ; `evolve_schema` refuse tout
       appel sans `confirmed=true` — l'agent doit obtenir un oui explicite.
-- [ ] T10d.3 — Documenter dans `docs/` le parcours "nouveau client sans
-      base" une fois la boucle LLM validée en réel (modèle costaud).
+- [x] T10d.3 — Parcours "nouveau client sans base" **validé en réel**
+      le 2026-12-29 (voir T10c.3) : bootstrap manifest vide (:8016) →
+      interview → design_model → install --from-scratch → evolve_schema
+      à chaud. Reste à écrire la doc utilisateur `docs/` (prochain
+      commit doc).
 
 ### Fichiers concernés (probables)
 
@@ -459,10 +476,11 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
 
 ### Statut global
 
-**[ ] à faire** — documenté le 2026-12-29, aucun code commencé.
-Priorité suggérée : AX-10c.1 (bootstrap) en premier pour avoir une base
-vivante, puis AX-10a (design_model) pour la co-construction, AX-10b
-(évolution) ensuite une fois le modèle initial stable.
+**[x] terminé** — boucle complète prouvée en réel le 2026-12-29 avec
+gemini-3.5-flash (tier payant) : onboarding from scratch + seed +
+évolution de schéma à l'intention avec hot-reload. Reste uniquement la
+doc utilisateur (T10d.3 partiellement — validation faite, page `docs/`
+à rédiger).
 
 ---
 

@@ -15,3 +15,7 @@ htmlcov/
 # Artefacts de test locaux
 ventes.sql
 manifest/ventes_ax*.yaml
+
+# Artefacts onboarding live
+scolarite_manifest*.yaml
+model.yaml

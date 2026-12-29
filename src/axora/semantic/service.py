@@ -19,6 +19,10 @@ class SemanticModelService:
         model = load_semantic_model_from_yaml(file_path)
         return cls(model)
 
+    def reload(self, file_path: str | Path) -> None:
+        """Reload the underlying model from a YAML file (e.g. after evolve_schema)."""
+        self._model = load_semantic_model_from_yaml(file_path)
+
     @property
     def model_name(self) -> str:
         return self._model.name

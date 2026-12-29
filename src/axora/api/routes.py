@@ -60,7 +60,7 @@ tool_registry.register(CreateRecordTool(semantic_service, AsyncSessionLocal))
 tool_registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
 tool_registry.register(RenderViewTool(view_registry))
 tool_registry.register(DesignModelTool())
-tool_registry.register(EvolveSchemaTool())
+tool_registry.register(EvolveSchemaTool(semantic_service))
 tool_registry.register(InstallationStatusTool())
 logger.info("Axora bootstrap: tool registry ready.")
 

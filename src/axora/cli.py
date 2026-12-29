@@ -698,7 +698,7 @@ async def run_cli(model_file: str | None = None):
     registry.register(CreateRecordTool(semantic_service, AsyncSessionLocal))
     registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
     registry.register(DesignModelTool())
-    registry.register(EvolveSchemaTool())
+    registry.register(EvolveSchemaTool(semantic_service))
     registry.register(InstallationStatusTool())
     publish_progress(
         _display_progress,
