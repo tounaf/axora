@@ -407,10 +407,13 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
 
 #### AX-10c — Bootstrap from scratch bout en bout
 
-- [ ] T10c.1 — `install --from-scratch` (ou `axora onboard`) : crée la
-      base PostgreSQL (serveur requis, comme `install-postgres`), applique
-      le manifeste co-construit via `DynamicSchemaMigrator`, écrit le
-      fichier env API (réutiliser `postgres_install.py`).
+- [x] T10c.1 — `install-postgres --from-scratch --manifest <yaml>` :
+      `install_schema_from_scratch()` dans `postgres_install.py` — base
+      créée si absente → `DynamicSchemaMigrator` applique le schéma →
+      env API via `_write_api_env` (factorisé, valeurs quotées). Plan +
+      confirmation `--yes`/`--plan` comme le mode dump.
+      **Testé** : manifeste `gestion_scolarite` (4 entités) → base
+      `scolarite_ax10` → 4 tables avec FK → API :8014 OK.
 - [ ] T10c.2 — Seed de démonstration **générique** : générer des données
       cohérentes avec le modèle (FK respectées, volumes réalistes) —
       généraliser ce qui existe pour la démo paroissiale.

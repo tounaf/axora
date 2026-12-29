@@ -197,37 +197,67 @@ def run_postgres_install(args: argparse.Namespace) -> None:
         )
         if not 1 <= args.port <= 65535 or not 1024 <= args.api_port <= 65535:
             raise PostgresInstallError("Ports invalides (1-65535, API ≥ 1024).")
+        if args.from_scratch:
+            if not args.manifest:
+                raise PostgresInstallError("--from-scratch requiert --manifest <fichier.yaml>.")
+            if args.sql_file:
+                raise PostgresInstallError("--from-scratch et --sql-file sont mutuellement exclusifs.")
+        elif not args.sql_file:
+            raise PostgresInstallError("Fournissez --sql-file (dump) ou --from-scratch --manifest <yaml>.")
         password = args.password or os.environ.get("AXORA_PG_PASSWORD") or os.environ.get("PGPASSWORD")
         if not password:
             raise PostgresInstallError(
                 "Mot de passe PostgreSQL requis : --password ou variable AXORA_PG_PASSWORD."
             )
-        plan = build_postgres_install_plan(
-            sql_file=args.sql_file,
-            database_name=args.database,
-            model_name=args.name,
-            manifest_path=args.output,
-            overwrite=args.overwrite,
-        )
-        publish_progress(
-            _display_progress,
-            phase="installation",
-            status="completed",
-            message="Plan d'installation validé.",
-        )
-        print("Plan d'installation Axora — PostgreSQL")
-        print(f"- Fichier SQL : {plan.sql_file}")
-        print(f"- Base cible : {plan.database_name} @ {args.host}:{args.port}")
-        print(f"- Manifeste : {plan.manifest_path or 'auto'}")
-        print("- La base est créée si absente ; le dump est importé en une transaction.")
+        # --- Phase plan : validation + affichage (les deux modes) ---
+        plan = None
+        scratch_db_name = None
+        if args.from_scratch:
+            from pathlib import Path as _Path
+            from axora.setup.postgres_install import _default_name
+            manifest_path = _Path(args.manifest).expanduser()
+            if not manifest_path.is_file():
+                raise PostgresInstallError(f"Manifeste introuvable : {manifest_path}")
+            scratch_db_name = args.database or _default_name(manifest_path)
+            publish_progress(
+                _display_progress,
+                phase="installation",
+                status="completed",
+                message="Plan d'installation validé.",
+            )
+            print("Plan d'installation Axora — PostgreSQL from scratch")
+            print(f"- Manifeste : {manifest_path}")
+            print(f"- Base cible (créée si absente) : {scratch_db_name} @ {args.host}:{args.port}")
+            print("- Le schéma du manifeste est appliqué (tables + colonnes).")
+            confirm_target = f"le schéma de {manifest_path} dans la base '{scratch_db_name}'"
+        else:
+            plan = build_postgres_install_plan(
+                sql_file=args.sql_file,
+                database_name=args.database,
+                model_name=args.name,
+                manifest_path=args.output,
+                overwrite=args.overwrite,
+            )
+            publish_progress(
+                _display_progress,
+                phase="installation",
+                status="completed",
+                message="Plan d'installation validé.",
+            )
+            print("Plan d'installation Axora — PostgreSQL")
+            print(f"- Fichier SQL : {plan.sql_file}")
+            print(f"- Base cible : {plan.database_name} @ {args.host}:{args.port}")
+            print(f"- Manifeste : {plan.manifest_path or 'auto'}")
+            print("- La base est créée si absente ; le dump est importé en une transaction.")
+            confirm_target = f"{plan.sql_file} dans la base '{plan.database_name}'"
+
         if args.plan:
             print("Mode plan : aucune ressource n'a été créée ni modifiée.")
             return
         if not args.yes:
             try:
                 answer = input(
-                    f"Confirmez-vous l'import de {plan.sql_file} dans la base "
-                    f"'{plan.database_name}' ? [oui/Non] "
+                    f"Confirmez-vous l'installation de {confirm_target} ? [oui/Non] "
                 ).strip().lower()
             except EOFError as exc:
                 raise PostgresInstallError(
@@ -238,22 +268,41 @@ def run_postgres_install(args: argparse.Namespace) -> None:
                 print("Installation annulée ; aucune ressource n'a été créée.")
                 return
 
-        result = install_postgres_from_dump(
-            plan,
-            host=args.host,
-            port=args.port,
-            user=args.user,
-            password=password,
-            admin_dbname=args.admin_db,
-            api_port=args.api_port,
-            state_dir=args.state_dir,
-            import_timeout=args.import_timeout,
-            llm_provider=args.llm_provider,
-            llm_model=args.llm_model,
-            llm_api_key=args.llm_key,
-            llm_base_url=args.llm_base_url,
-            progress_callback=_display_progress,
-        )
+        # --- Phase exécution ---
+        if args.from_scratch:
+            from axora.setup.postgres_install import install_schema_from_scratch
+            result = install_schema_from_scratch(
+                args.manifest,
+                database_name=scratch_db_name,
+                host=args.host,
+                port=args.port,
+                user=args.user,
+                password=password,
+                admin_dbname=args.admin_db,
+                state_dir=args.state_dir,
+                llm_provider=args.llm_provider,
+                llm_model=args.llm_model,
+                llm_api_key=args.llm_key,
+                llm_base_url=args.llm_base_url,
+                progress_callback=_display_progress,
+            )
+        else:
+            result = install_postgres_from_dump(
+                plan,
+                host=args.host,
+                port=args.port,
+                user=args.user,
+                password=password,
+                admin_dbname=args.admin_db,
+                api_port=args.api_port,
+                state_dir=args.state_dir,
+                import_timeout=args.import_timeout,
+                llm_provider=args.llm_provider,
+                llm_model=args.llm_model,
+                llm_api_key=args.llm_key,
+                llm_base_url=args.llm_base_url,
+                progress_callback=_display_progress,
+            )
         print("Installation PostgreSQL terminée.")
         print(f"- Base : {result.database_name}")
         print(f"- Manifeste : {result.manifest_path}")
@@ -732,7 +781,9 @@ def main():
         "install-postgres",
         help="Import a PostgreSQL SQL dump into an existing server and generate its semantic manifest",
     )
-    parser_install_pg.add_argument("--sql-file", required=True, help="PostgreSQL-compatible SQL dump to import")
+    parser_install_pg.add_argument("--sql-file", help="PostgreSQL-compatible SQL dump to import")
+    parser_install_pg.add_argument("--from-scratch", action="store_true", help="AX-10 : aucune base initiale — crée le schéma depuis un manifeste sémantique")
+    parser_install_pg.add_argument("--manifest", help="Chemin du manifeste YAML (requis avec --from-scratch)")
     parser_install_pg.add_argument("--database", help="Target database name (default: derived from the SQL filename)")
     parser_install_pg.add_argument("--name", "-n", help="Semantic model name (default: derived from the SQL filename)")
     parser_install_pg.add_argument("--output", "-o", help="Path for the generated YAML manifest")

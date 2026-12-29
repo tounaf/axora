@@ -132,12 +132,8 @@ def install_postgres_from_dump(
                      message=f"Manifeste généré : {manifest_path}")
 
     # 2. Ensure target database exists
-    admin_kwargs = _connect_kwargs(host, port, user, password, admin_dbname)
-    with psycopg.connect(**admin_kwargs, autocommit=True) as admin:
-        if not _database_exists(admin, plan.database_name):
-            publish_progress(progress_callback, phase="installation", status="started",
-                             message=f"Création de la base '{plan.database_name}'…")
-            admin.execute(f'CREATE DATABASE "{plan.database_name}"')
+    _ensure_database(host, port, user, password, admin_dbname, plan.database_name,
+                     progress_callback=progress_callback)
 
     # 3. Import dump (psycopg3 exécute les scripts multi-statements)
     publish_progress(progress_callback, phase="installation", status="started",
@@ -151,17 +147,74 @@ def install_postgres_from_dump(
                      message="Import terminé.")
 
     # 4. Protected env file for the API
+    env_path = _write_api_env(
+        state_dir=state_dir,
+        model_name=plan.model_name,
+        manifest_path=manifest_path,
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        database_name=plan.database_name,
+        llm_provider=llm_provider,
+        llm_model=llm_model,
+        llm_api_key=llm_api_key,
+        llm_base_url=llm_base_url,
+    )
+
+    return PostgresInstallResult(
+        database_name=plan.database_name,
+        manifest_path=manifest_path,
+        env_path=env_path,
+        api_url=f"http://127.0.0.1:{api_port}",
+    )
+
+
+def _ensure_database(
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    admin_dbname: str,
+    database_name: str,
+    *,
+    progress_callback: ProgressCallback | None = None,
+) -> None:
+    admin_kwargs = _connect_kwargs(host, port, user, password, admin_dbname)
+    with psycopg.connect(**admin_kwargs, autocommit=True) as admin:
+        if not _database_exists(admin, database_name):
+            publish_progress(progress_callback, phase="installation", status="started",
+                             message=f"Création de la base '{database_name}'…")
+            admin.execute(f'CREATE DATABASE "{database_name}"')
+
+
+def _write_api_env(
+    *,
+    state_dir: Path | None,
+    model_name: str,
+    manifest_path: Path,
+    host: str,
+    port: int,
+    user: str,
+    password: str,
+    database_name: str,
+    llm_provider: str | None,
+    llm_model: str | None,
+    llm_api_key: str | None,
+    llm_base_url: str | None,
+) -> Path:
     install_state_dir = Path(state_dir) if state_dir else DEFAULT_STATE_DIR
     ensure_private_dir(install_state_dir)
-    env_path = install_state_dir / f"postgres-{plan.model_name}.env"
+    env_path = install_state_dir / f"postgres-{model_name}.env"
     database_url = (
         "postgresql+psycopg://"
-        f"{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{plan.database_name}"
+        f"{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{database_name}"
     )
-    provider = (llm_provider or "mock").lower()
+
     def _q(value: str) -> str:
         return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
+    provider = (llm_provider or "mock").lower()
     env_lines = [
         f"DATABASE_URL={_q(database_url)}",
         f"SEMANTIC_MODEL_PATH={_q(str(manifest_path.resolve()))}",
@@ -189,10 +242,91 @@ def install_postgres_from_dump(
     if llm_model and not vars_:
         env_lines.append(f"LLM_MODEL={_q(llm_model)}")
     write_private_file(env_path, "\n".join(env_lines) + "\n")
+    return env_path
+
+
+def install_schema_from_scratch(
+    manifest_path: str | Path,
+    *,
+    database_name: str,
+    host: str = "127.0.0.1",
+    port: int = 5432,
+    user: str,
+    password: str,
+    admin_dbname: str = "postgres",
+    state_dir: Path | None = None,
+    llm_provider: str | None = None,
+    llm_model: str | None = None,
+    llm_api_key: str | None = None,
+    llm_base_url: str | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> PostgresInstallResult:
+    """AX-10c.1 — Profil 3 : aucune base initiale.
+
+    Crée la base PostgreSQL, applique le schéma du manifeste sémantique via
+    DynamicSchemaMigrator (tables + colonnes), puis écrit le fichier env API.
+    Le manifeste est une entrée (fichier YAML) — sa co-construction
+    conversationnelle est le chantier AX-10a.
+    """
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from axora.data.migrations import DynamicSchemaMigrator
+    from axora.semantic.service import SemanticModelService
+
+    manifest = Path(manifest_path).expanduser()
+    if not manifest.is_file():
+        raise PostgresInstallError(f"Manifeste introuvable : {manifest}")
+    _identifier(database_name, "base de données")
+    _identifier(user, "utilisateur")
+
+    semantic_service = SemanticModelService.from_yaml(manifest)
+    model_name = semantic_service.model_name or database_name
+
+    _ensure_database(host, port, user, password, admin_dbname, database_name,
+                     progress_callback=progress_callback)
+
+    database_url = (
+        "postgresql+psycopg://"
+        f"{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{database_name}"
+    )
+    publish_progress(progress_callback, phase="installation", status="started",
+                     message="Application du schéma depuis le manifeste…")
+
+    async def _migrate() -> dict[str, list[str]]:
+        engine = create_async_engine(database_url)
+        try:
+            migrator = DynamicSchemaMigrator(semantic_service, db_engine=engine)
+            return await migrator.run_migrations()
+        finally:
+            await engine.dispose()
+
+    actions = asyncio.run(_migrate())
+    publish_progress(progress_callback, phase="installation", status="completed",
+                     message=(
+                         f"Schéma appliqué : {len(actions['created_tables'])} table(s) créée(s), "
+                         f"{len(actions['added_columns'])} colonne(s) ajoutée(s)."
+                     ))
+
+    env_path = _write_api_env(
+        state_dir=state_dir,
+        model_name=model_name,
+        manifest_path=manifest,
+        host=host,
+        port=port,
+        user=user,
+        password=password,
+        database_name=database_name,
+        llm_provider=llm_provider,
+        llm_model=llm_model,
+        llm_api_key=llm_api_key,
+        llm_base_url=llm_base_url,
+    )
 
     return PostgresInstallResult(
-        database_name=plan.database_name,
-        manifest_path=manifest_path,
+        database_name=database_name,
+        manifest_path=manifest,
         env_path=env_path,
-        api_url=f"http://127.0.0.1:{api_port}",
+        api_url="",
     )
