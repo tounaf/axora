@@ -22,6 +22,7 @@ from axora.semantic.service import SemanticModelService
 from axora.tools.create_record import CreateRecordTool
 from axora.tools.design_model import DesignModelTool
 from axora.tools.discover_model import DiscoverModelTool
+from axora.tools.evolve_schema import EvolveSchemaTool
 from axora.tools.installation_status import InstallationStatusTool
 from axora.tools.query_data import QueryDataTool
 from axora.tools.render_view import RenderViewTool
@@ -59,6 +60,7 @@ tool_registry.register(CreateRecordTool(semantic_service, AsyncSessionLocal))
 tool_registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
 tool_registry.register(RenderViewTool(view_registry))
 tool_registry.register(DesignModelTool())
+tool_registry.register(EvolveSchemaTool())
 tool_registry.register(InstallationStatusTool())
 logger.info("Axora bootstrap: tool registry ready.")
 

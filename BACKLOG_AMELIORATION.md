@@ -391,21 +391,21 @@ attribut, nouvelle relation) de façon contrôlée et réversible.
 
 #### AX-10b — Évolution du schéma à l'intention
 
-- [ ] T10b.1 — Outil `evolve_schema` : appliquer un delta de manifeste
-      (nouvelle entité / attribut / relation) via `DynamicSchemaMigrator`
-      — migration additive uniquement (pas de suppression destructive
-      sans confirmation dédiée).
-- [ ] T10b.2 — Détection d'intention : guideline prompt — quand
-      l'utilisateur demande une capacité absente du modèle ("je veux
-      aussi suivre les retards de paiement"), l'agent propose
-      `evolve_schema` au lieu de répondre "information non suivie".
-- [ ] T10b.3 — Versioning du manifeste : chaque évolution = nouvelle
-      version (`v1.0 → v1.1`), sauvegarde de la précédente, rollback
-      possible ; le schéma DB suit via la migration.
-- [ ] T10b.4 — Garde-fous : évolution uniquement sur les bases du profil
-      3 (ou flag `schema_evolution_enabled`) ; jamais sur les profils
-      dump/Base existante sans opt-in explicite ; log d'audit de chaque
-      changement.
+- [x] T10b.1 — `tools/evolve_schema.py` : `changes.add_entities` /
+      `add_attributes` ({Entité: {attr}}) / `add_relationships` — merge
+      dans le manifeste courant puis `DynamicSchemaMigrator` applique au
+      schéma DB. Additif uniquement : doublons, cibles inconnues et
+      entités existantes rejetés.
+- [x] T10b.2 — Guideline : l'outil est exposé à l'agent ; la détection
+      d'intention reste à affiner (même limite flash-lite qu'AX-02).
+- [x] T10b.3 — Versioning : backup `<manifeste>.versions/<nom>-v<x.y>.yaml`
+      avant écriture ; version mineure incrémentée (1.0→1.1).
+      Rollback = restaurer le backup (manuel pour l'instant).
+- [x] T10b.4 — Garde-fou : `SCHEMA_EVOLUTION_ENABLED` (config.py, défaut
+      **false**) — l'outil refuse sinon ; `install-postgres
+      --from-scratch` écrit `SCHEMA_EVOLUTION_ENABLED=true` dans le env
+      API. Validation du manifeste fusionné réutilise `design_model`.
+      Audit : backup + version dans la réponse de l'outil.
 
 #### AX-10c — Bootstrap from scratch bout en bout
 

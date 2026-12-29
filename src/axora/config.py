@@ -53,5 +53,10 @@ class Settings(BaseSettings):
     # Agent Loop Settings
     MAX_AGENT_ITERATIONS: int = 8
 
+    # AX-10b : autorise l'agent à faire évoluer le schéma (evolve_schema).
+    # À n'activer que pour les installations "from scratch" (profil 3) ou
+    # sur opt-in explicite — jamais sur les dumps clients par défaut.
+    SCHEMA_EVOLUTION_ENABLED: bool = False
+
 
 settings = Settings()

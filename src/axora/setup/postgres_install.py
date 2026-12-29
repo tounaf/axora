@@ -202,6 +202,7 @@ def _write_api_env(
     llm_model: str | None,
     llm_api_key: str | None,
     llm_base_url: str | None,
+    schema_evolution: bool = False,
 ) -> Path:
     install_state_dir = Path(state_dir) if state_dir else DEFAULT_STATE_DIR
     ensure_private_dir(install_state_dir)
@@ -220,6 +221,8 @@ def _write_api_env(
         f"SEMANTIC_MODEL_PATH={_q(str(manifest_path.resolve()))}",
         f"LLM_PROVIDER={_q(provider)}",
     ]
+    if schema_evolution:
+        env_lines.append("SCHEMA_EVOLUTION_ENABLED=true")
     provider_vars = {
         "groq": ("GROQ_API_KEY", "GROQ_MODEL", "GROQ_BASE_URL"),
         "nvidia": ("NVIDIA_API_KEY", "NVIDIA_MODEL", "NVIDIA_BASE_URL"),
@@ -322,6 +325,7 @@ def install_schema_from_scratch(
         llm_model=llm_model,
         llm_api_key=llm_api_key,
         llm_base_url=llm_base_url,
+        schema_evolution=True,
     )
 
     return PostgresInstallResult(

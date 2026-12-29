@@ -1,0 +1,222 @@
+"""AX-10b — Évolution du schéma à l'intention de l'utilisateur.
+
+Permet à l'agent d'ajouter des entités, attributs ou relations à un
+manifeste existant (profil 3 "from scratch"), avec :
+- migration **additive uniquement** (aucune suppression ni changement de type)
+- versioning du manifeste (sauvegarde dans `<nom>.versions/`)
+- application immédiate au schéma DB via DynamicSchemaMigrator
+- garde-fou : refusé tant que `SCHEMA_EVOLUTION_ENABLED` est faux
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from axora.config import settings
+from axora.semantic.models import SemanticModel
+from axora.semantic.service import SemanticModelService
+from axora.tools.design_model import DesignModelTool
+from axora.tools.interface import ToolResult
+
+logger = logging.getLogger("axora.tools.evolve_schema")
+
+
+def _bump_version(version: str) -> str:
+    match = re.match(r"^(\d+)\.(\d+)", version or "0.0")
+    if not match:
+        return "1.1"
+    major, minor = int(match.group(1)), int(match.group(2))
+    return f"{major}.{minor + 1}"
+
+
+class EvolveSchemaTool:
+    """Applies an additive delta to the semantic manifest and the DB schema."""
+
+    @property
+    def name(self) -> str:
+        return "evolve_schema"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Evolve the semantic model when the user asks for a new capability "
+            "that is not tracked yet (e.g. 'add scholarship tracking'). "
+            "Accepts 'changes' with optional 'add_entities', 'add_attributes' "
+            "({Entity: {attr: {column,type,description?}}}) and 'add_relationships' "
+            "({Entity: {rel: {target,cardinality,column?}}}). Additive only — "
+            "removals and type changes are rejected. The manifest is versioned "
+            "and the database schema is migrated immediately. Describe the change "
+            "to the user in business terms and get explicit confirmation first."
+        )
+
+    @property
+    def parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "object",
+                    "description": (
+                        "Delta to apply: add_entities (dict of new entities), "
+                        "add_attributes ({EntityName: {attrName: {column,type}}}), "
+                        "add_relationships ({EntityName: {relName: {target,cardinality,column?}}})."
+                    ),
+                },
+                "manifest_path": {
+                    "type": "string",
+                    "description": "Manifest file to evolve (default: the active SEMANTIC_MODEL_PATH).",
+                },
+                "apply_to_db": {
+                    "type": "boolean",
+                    "description": "Apply the schema migration to the database (default true).",
+                },
+            },
+            "required": ["changes"],
+        }
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        if not settings.SCHEMA_EVOLUTION_ENABLED:
+            return ToolResult(
+                status="error",
+                error_code="SCHEMA_EVOLUTION_DISABLED",
+                message=(
+                    "Schema evolution is disabled for this installation. "
+                    "It is only allowed on from-scratch deployments or with "
+                    "explicit opt-in (SCHEMA_EVOLUTION_ENABLED=true)."
+                ),
+            )
+
+        changes = arguments.get("changes")
+        if not isinstance(changes, dict) or not changes:
+            return ToolResult(status="error", error_code="EMPTY_CHANGES",
+                              message="'changes' must be a non-empty dict of additions.")
+
+        manifest_path = Path(
+            arguments.get("manifest_path") or settings.SEMANTIC_MODEL_PATH
+        ).expanduser()
+        if not manifest_path.is_file():
+            return ToolResult(status="error", error_code="MANIFEST_NOT_FOUND",
+                              message=f"Manifest introuvable : {manifest_path}")
+
+        raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        model_dict = raw.get("model", raw) if isinstance(raw, dict) else {}
+        entities = model_dict.get("entities") or {}
+
+        merged = copy.deepcopy(model_dict)
+        merged_entities = merged.setdefault("entities", {})
+        rejections: list[str] = []
+
+        # --- add_entities ---
+        for name, entity in (changes.get("add_entities") or {}).items():
+            if name in merged_entities:
+                rejections.append(f"entity '{name}' already exists")
+                continue
+            merged_entities[name] = entity
+
+        # --- add_attributes ---
+        for entity_name, attrs in (changes.get("add_attributes") or {}).items():
+            target = merged_entities.get(entity_name)
+            if target is None:
+                rejections.append(f"add_attributes: unknown entity '{entity_name}'")
+                continue
+            existing = target.setdefault("attributes", {})
+            for attr_name, attr_def in (attrs or {}).items():
+                if attr_name in existing:
+                    rejections.append(f"{entity_name}.{attr_name} already exists")
+                    continue
+                existing[attr_name] = attr_def
+
+        # --- add_relationships ---
+        for entity_name, rels in (changes.get("add_relationships") or {}).items():
+            target = merged_entities.get(entity_name)
+            if target is None:
+                rejections.append(f"add_relationships: unknown entity '{entity_name}'")
+                continue
+            existing = target.setdefault("relationships", {})
+            for rel_name, rel_def in (rels or {}).items():
+                if rel_name in existing:
+                    rejections.append(f"{entity_name}.{rel_name} already exists")
+                    continue
+                existing[rel_name] = rel_def
+
+        if rejections:
+            return ToolResult(
+                status="error",
+                error_code="NON_ADDITIVE_OR_DUPLICATE",
+                message="Evolution rejected (additive only): " + "; ".join(rejections[:10]),
+                data={"rejections": rejections},
+            )
+
+        # Validate the merged model via design_model (single source of truth)
+        check = await DesignModelTool().execute({"manifest": merged})
+        if check.status != "success":
+            return ToolResult(
+                status="error",
+                error_code="MERGED_MANIFEST_INVALID",
+                message=f"Merged manifest is invalid: {check.message}",
+                data=check.data,
+            )
+
+        new_model = SemanticModel(**merged)
+        old_version = str(model_dict.get("version", "0.0"))
+        new_version = _bump_version(old_version)
+        merged["version"] = new_version
+
+        # Versioning: backup current manifest into <name>.versions/
+        versions_dir = manifest_path.parent / f"{manifest_path.stem}.versions"
+        versions_dir.mkdir(parents=True, exist_ok=True)
+        backup = versions_dir / f"{manifest_path.stem}-v{old_version}.yaml"
+        if not backup.exists():
+            shutil.copy2(manifest_path, backup)
+
+        manifest_path.write_text(
+            yaml.safe_dump({"model": merged}, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+
+        # Apply to DB schema
+        applied = None
+        if arguments.get("apply_to_db", True):
+            try:
+                from axora.data.database import engine
+                from axora.data.migrations import DynamicSchemaMigrator
+
+                service = SemanticModelService(new_model)
+                migrator = DynamicSchemaMigrator(service, db_engine=engine)
+                applied = await migrator.run_migrations()
+            except Exception as exc:
+                logger.exception("evolve_schema: DB migration failed")
+                return ToolResult(
+                    status="error",
+                    error_code="DB_MIGRATION_FAILED",
+                    message=(
+                        f"Manifest updated to v{new_version} but DB migration failed: {exc}. "
+                        f"Backup at {backup}."
+                    ),
+                    data={"manifest_version": new_version, "backup": str(backup)},
+                )
+
+        return ToolResult(
+            status="success",
+            data={
+                "manifest_path": str(manifest_path),
+                "version": new_version,
+                "previous_version": old_version,
+                "backup": str(backup),
+                "entities": check.data.get("entities") if check.data else None,
+                "applied": applied,
+            },
+            message=(
+                f"Modèle enrichi : v{old_version} → v{new_version}. "
+                f"{len(merged_entities)} entité(s) au total."
+                + (f" Schéma DB migré ({len(applied['created_tables'])} tables créées)."
+                   if applied else "")
+            ),
+        )
