@@ -484,6 +484,34 @@ doc utilisateur (T10d.3 partiellement — validation faite, page `docs/`
 
 ---
 
+## AX-11 — Vues enrichies : statistiques et diagrammes
+
+**Problème** : les vues actuelles sont limitées — `chart` ne rend que
+des barres CSS et une légende sans camembert, `line` déclaré mais non
+implémenté, aucun diagramme.
+
+**Spec complète** : `docs/axora_4.3-Vues_Enrichies_Statistiques_et_Diagrammes.md`
+
+### Tâches
+
+- [ ] T11.1 — Vendor local ECharts + Mermaid dans `src/axora/web/vendor/`
+      + route statique FastAPI (offline-first, pas de CDN).
+- [ ] T11.2 — `DynamicChartViewBuilder` : multi-séries
+      (`series_groups`), normalisation scatter/heatmap ;
+      `DiagramViewBuilder` (`view_type: "diagram"`, diagram_type
+      flowchart/er/org/sequence/graph, source Mermaid) + enregistrement
+      registry.
+- [ ] T11.3 — Frontend : `renderChart()` ECharts (bar/line/area/pie/
+      donut) remplaçant les rendus artisanaux ; `renderDiagram()`
+      mermaid.render avec fallback texte ; erreurs gracieuses.
+- [ ] T11.4 — Guideline agent `render_view` : table de correspondance
+      question → vue (répartition→pie, évolution→line, organigramme→
+      diagram, modèle→er).
+- [ ] T11.5 — Tests builders + phase V2 (stacked/scatter/heatmap,
+      sequence, Cytoscape graphes libres).
+
+---
+
 ## Ordre suggéré
 
 1. **AX-01** render_view déterministe — impact immédiat, purement backend.
