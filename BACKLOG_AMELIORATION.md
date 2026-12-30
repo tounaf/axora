@@ -581,6 +581,67 @@ injectées — chaque domaine extractible en service HTTP sans casser le reste).
 
 ---
 
+## AX-13 — Persistance & historique des conversations
+
+**Étude complète** : `docs/axora_4.5-Persistance_et_Historique_Conversations.md`
+
+**Constat** : conversations en dict mémoire (perdues au restart,
+invisibles multi-worker) ; `conversation_id` volatile côté front (F5 =
+nouvelle discussion) ; historique **intégral** renvoyé au LLM à chaque
+tour → coût tokens quadratique, incompatible avec le billing crédits
+et l'échelle cible (millions d'utilisateurs).
+
+**Recommandation étude** : Option A — tables `axora_conversations` /
+`axora_messages` dans la **base tenant** (isolation par construction,
+RGPD = drop DB), derrière un port `ConversationStore` extractible ;
+fenêtre glissante bornée pour le contexte LLM ; sidebar conversations +
+localStorage côté front ; vues persistées en JSON pour rejouer les
+graphiques.
+
+### Tâches
+
+#### H1 — Persistance (socle)
+
+- [ ] T13.1 — Port `ConversationStore` (Protocol) + `InMemoryConversationStore`
+      (remplace le repo dict actuel, mode legacy/evals inchangé).
+- [ ] T13.2 — `SqlConversationStore` : tables `axora_conversations` /
+      `axora_messages` créées par le migrateur tenant (hors manifeste
+      métier, préfixe `axora_`) ; cursor pagination ; titre auto.
+- [ ] T13.3 — Endpoints : `GET /conversations` (liste), `GET /{id}`
+      (historique paginé), `DELETE /{id}`, `PATCH /{id}` (renommer) —
+      tous owner-scoped via le runtime tenant.
+- [ ] T13.4 — Frontend : sidebar « Conversations », `localStorage`
+      dernier conversation_id, chargement historique à l'ouverture,
+      bouton « Nouvelle conversation ».
+
+#### H2 — Fenêtre de contexte (coût borné)
+
+- [ ] T13.5 — `history_window(max_messages=N)` dans le store +
+      `tokens_estimate` par message ; `AGENT_HISTORY_WINDOW` configurable.
+- [ ] T13.6 — Tests : coût prompt constant sur conversation longue ;
+      messages anciens toujours visibles dans l'historique UI.
+
+#### H3 — Vues persistées
+
+- [ ] T13.7 — `view_data JSONB` sur message assistant → charts/tableaux
+      rejouables après F5 (données compactes, pas payload rendu ; plafond
+      de taille) ; fallback texte si absent.
+
+#### H4 — Résumé roulant (qualité long terme)
+
+- [ ] T13.8 — Compaction asynchrone : résumé des messages exclus
+      (flash-lite) injecté en tête de contexte ; `summary_through_message_id`
+      persisté, régénération incrémentale.
+
+#### H5 — Durcissement scale
+
+- [ ] T13.9 — Rétention par plan (Standard 12 mois / Pro illimité),
+      purge par job tenant.
+- [ ] T13.10 — FTS dans la base tenant (SQLite FTS5 / tsvector PG) —
+      jamais de moteur central ; métriques taille/latence du store.
+
+---
+
 ## Ordre suggéré
 
 1. **AX-01** render_view déterministe — impact immédiat, purement backend.
