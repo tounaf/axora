@@ -20,4 +20,5 @@ manifest/ventes_ax*.yaml
 scolarite_manifest*.yaml
 model.yaml
 data/tenants/
+data/orgs/
 axora_control.db

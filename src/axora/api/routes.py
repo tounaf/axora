@@ -22,6 +22,7 @@ from axora.conversations.store import InMemoryConversationStore
 from axora.data.dynamic_models import build_dynamic_tables
 from axora.llm.provider import get_llm_adapter
 from axora.progress import ProgressCallback, ProgressEvent
+from axora.orgs.service import OrgError, ProjectAccessDenied, org_service
 from axora.semantic.service import SemanticModelService
 from axora.tenants.manager import TenantRuntime, tenant_manager
 from axora.tools.create_record import CreateRecordTool
@@ -96,13 +97,28 @@ def _ensure_legacy() -> dict[str, Any]:
     return _legacy_runtime
 
 
-async def _resolve_runtime(request: Request) -> tuple[Any, str | None]:
-    """Return (runtime_namespace, owner_id). owner_id None = legacy mode."""
+async def _resolve_runtime(request: Request, project_id: str | None = None) -> tuple[Any, str | None]:
+    """Return (runtime_namespace, owner_id). owner_id None = legacy mode.
+
+    AX-14: in SaaS mode the account's org is ensured (personal org for
+    solos), then the requested project — or the default one — is resolved
+    with its effective role. Viewers get a runtime without write tools.
+    """
     if not settings.AUTH_REQUIRED:
         return _ensure_legacy(), None
     account = await current_account(request)
     await billing_service.ensure_trial(account.id)
-    runtime = await tenant_manager.resolve(account)
+    try:
+        ctx = await org_service.ensure_personal_org(account)
+        if project_id and (ctx.project is None or project_id != ctx.project.id):
+            project, role = await org_service.resolve_project(account.id, project_id)
+        elif ctx.project is not None:
+            project, role = ctx.project, ctx.project_role
+        else:
+            project, role = await org_service.resolve_project(account.id, None)
+    except ProjectAccessDenied as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    runtime = await tenant_manager.resolve_project(project, account.id, role)
     return runtime, account.id
 
 
@@ -114,6 +130,7 @@ async def _resolve_runtime(request: Request) -> tuple[Any, str | None]:
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="Intent message from user")
     conversation_id: str | None = Field(default=None, description="Optional persistent conversation session UUID")
+    project_id: str | None = Field(default=None, description="AX-14: target workspace (default = first project)")
 
 
 class ChatResponse(BaseModel):
@@ -251,7 +268,7 @@ async def _process_chat_message(
 async def process_chat_message(request: ChatRequest, http_request: Request) -> ChatResponse:
     """Processes a natural language intent message through Axora Agent Runtime."""
     try:
-        runtime, owner_id = await _resolve_runtime(http_request)
+        runtime, owner_id = await _resolve_runtime(http_request, project_id=request.project_id)
         if owner_id:
             balance = await billing_service.balance(owner_id)
             if balance < settings.CREDITS_PER_MESSAGE:
@@ -278,7 +295,7 @@ async def process_chat_message(request: ChatRequest, http_request: Request) -> C
 @router.post("/chat/stream", response_class=StreamingResponse)
 async def stream_chat_message(request: ChatRequest, http_request: Request) -> StreamingResponse:
     """Streams safe progress events and the final chat result as server-sent events."""
-    runtime, owner_id = await _resolve_runtime(http_request)
+    runtime, owner_id = await _resolve_runtime(http_request, project_id=request.project_id)
     if owner_id:
         balance = await billing_service.balance(owner_id)
         if balance < settings.CREDITS_PER_MESSAGE:
@@ -362,9 +379,9 @@ class RenameRequest(BaseModel):
 
 
 @router.get("/conversations", response_model=ConversationListResponse)
-async def list_conversations(http_request: Request, cursor: str | None = None, limit: int = 50) -> ConversationListResponse:
-    """Lists the caller's conversations, most recent first (cursor-paginated)."""
-    runtime, _ = await _resolve_runtime(http_request)
+async def list_conversations(http_request: Request, project_id: str | None = None, cursor: str | None = None, limit: int = 50) -> ConversationListResponse:
+    """Lists the caller's conversations in a project, most recent first."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     items, next_cursor = await _store_of(runtime).list_conversations(cursor=cursor, limit=limit)
     return ConversationListResponse(
         items=[ConversationListItem(**vars(m) if not isinstance(m, dict) else m) for m in items],
@@ -373,9 +390,9 @@ async def list_conversations(http_request: Request, cursor: str | None = None, l
 
 
 @router.post("/conversations", response_model=ConversationListItem, status_code=status.HTTP_201_CREATED)
-async def create_conversation(http_request: Request) -> ConversationListItem:
+async def create_conversation(http_request: Request, project_id: str | None = None) -> ConversationListItem:
     """Creates an empty conversation (optional — chat creates one lazily)."""
-    runtime, _ = await _resolve_runtime(http_request)
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     meta = await _store_of(runtime).get_or_create(None)
     return ConversationListItem(
         id=meta.id, title=meta.title, message_count=meta.message_count,
@@ -387,11 +404,12 @@ async def create_conversation(http_request: Request) -> ConversationListItem:
 async def get_conversation_session(
     conversation_id: str,
     http_request: Request,
+    project_id: str | None = None,
     cursor: str | None = None,
     limit: int = 200,
 ) -> SessionSchema:
-    """Retrieves conversation message history (owner-scoped via tenant store)."""
-    runtime, _ = await _resolve_runtime(http_request)
+    """Retrieves conversation message history (scoped to the project store)."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     store = _store_of(runtime)
     meta = await store.get_conversation(conversation_id)
     if meta is None:
@@ -415,9 +433,10 @@ async def get_conversation_session(
 
 @router.patch("/conversations/{conversation_id}", response_model=ConversationListItem)
 async def rename_conversation(
-    conversation_id: str, payload: RenameRequest, http_request: Request
+    conversation_id: str, payload: RenameRequest, http_request: Request,
+    project_id: str | None = None,
 ) -> ConversationListItem:
-    runtime, _ = await _resolve_runtime(http_request)
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     store = _store_of(runtime)
     meta = await store.get_conversation(conversation_id)
     if meta is None:
@@ -431,8 +450,8 @@ async def rename_conversation(
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_conversation(conversation_id: str, http_request: Request) -> None:
-    runtime, _ = await _resolve_runtime(http_request)
+async def delete_conversation(conversation_id: str, http_request: Request, project_id: str | None = None) -> None:
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     store = _store_of(runtime)
     meta = await store.get_conversation(conversation_id)
     if meta is None:
@@ -461,6 +480,112 @@ async def list_registered_tools(http_request: Request):
     return {
         "tools": tool_registry.list_schemas()
     }
+
+
+# ---------------------------------------------------------------------------
+# AX-14 — Organization & projects
+# ---------------------------------------------------------------------------
+
+
+class ProjectCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+
+
+@router.get("/org/overview")
+async def org_overview(http_request: Request):
+    """Caller org identity, role and visible projects (ensures personal org)."""
+    account = await current_account(http_request)
+    await org_service.ensure_personal_org(account)
+    return await org_service.org_overview(account.id)
+
+
+@router.get("/org/projects")
+async def org_projects(http_request: Request):
+    account = await current_account(http_request)
+    await org_service.ensure_personal_org(account)
+    return {"projects": await org_service.list_projects(account.id)}
+
+
+@router.post("/org/projects", status_code=status.HTTP_201_CREATED)
+async def org_create_project(payload: ProjectCreateRequest, http_request: Request):
+    """Create a workspace (owner/admin). Provisions dir + manifest + DB lazily."""
+    account = await current_account(http_request)
+    await org_service.ensure_personal_org(account)
+    try:
+        project = await org_service.create_project(account.id, payload.name)
+    except ProjectAccessDenied as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except OrgError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return {
+        "id": project.id, "name": project.name, "slug": project.slug,
+        "status": project.status,
+    }
+
+
+class MemberAddRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    project_id: str | None = None
+    role: str = Field(default="editor")
+
+
+class MemberRoleRequest(BaseModel):
+    role: str = Field(..., min_length=1, max_length=16)
+
+
+@router.get("/org/members")
+async def org_members(http_request: Request):
+    account = await current_account(http_request)
+    return await org_service.list_members(account.id)
+
+
+@router.post("/org/members", status_code=status.HTTP_201_CREATED)
+async def org_add_member(payload: MemberAddRequest, http_request: Request):
+    """Add an existing account to the org, optionally scoped to a project."""
+    account = await current_account(http_request)
+    try:
+        return await org_service.add_member(
+            account.id, payload.email,
+            project_id=payload.project_id, project_role=payload.role,
+        )
+    except ProjectAccessDenied as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except OrgError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.put("/org/projects/{project_id}/members/{member_id}")
+async def org_set_member_role(
+    project_id: str, member_id: str,
+    payload: MemberRoleRequest, http_request: Request,
+):
+    account = await current_account(http_request)
+    try:
+        return await org_service.set_project_role(
+            account.id, project_id, member_id, payload.role,
+        )
+    except ProjectAccessDenied as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except OrgError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.delete("/org/members/{member_id}")
+async def org_remove_member(
+    member_id: str,
+    http_request: Request,
+    project_id: str | None = None,
+):
+    """Remove a project assignment (?project_id=) or org membership entirely."""
+    account = await current_account(http_request)
+    try:
+        return await org_service.remove_member(
+            account.id, member_id, project_id=project_id,
+        )
+    except ProjectAccessDenied as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except OrgError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.get("/views/types")

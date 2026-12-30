@@ -57,9 +57,11 @@ BOOTSTRAP_MANIFEST = """model:
 
 @dataclass
 class TenantRuntime:
-    """Everything bound to one tenant account."""
+    """Everything bound to one workspace (project in AX-14, account in V1)."""
 
     account_id: str
+    project_id: str | None
+    project_role: str | None
     manifest_path: Path
     engine: Any
     session_factory: Any
@@ -77,7 +79,12 @@ class TenantRuntime:
 
 
 class TenantManager:
-    """Resolves accounts to their isolated runtime; provisions new tenants."""
+    """Resolves workspaces (projects) to their isolated runtime.
+
+    AX-14: the cache key is the PROJECT id — one account may hold several
+    hot runtimes, one per project it uses. `resolve(account)` is kept for
+    the legacy single-workspace path; `resolve_project` is the org path.
+    """
 
     def __init__(self, tenants_root: Path | None = None) -> None:
         self._runtimes: dict[str, TenantRuntime] = {}
@@ -109,26 +116,78 @@ class TenantManager:
     # ---------- resolution ----------
 
     async def resolve(self, account: Account) -> TenantRuntime:
-        cached = self._runtimes.get(account.id)
+        """Legacy path: resolve by account id (used when orgs are bypassed)."""
+        return await self.resolve_workspace(
+            workspace_id=account.id,
+            account_id=account.id,
+            db_url=account.tenant_db_url or f"sqlite+aiosqlite:///{self.tenant_dir(account.id)}/tenant.db",
+            manifest_path=account.manifest_path or str(self.tenant_dir(account.id) / "manifest.yaml"),
+            workspace_dir=self.tenant_dir(account.id),
+        )
+
+    async def resolve_project(self, project: Any, account_id: str, project_role: str | None = None) -> TenantRuntime:
+        """AX-14: resolve a control-plane Project to its isolated runtime.
+
+        Cache key includes the role: a viewer and an editor on the same
+        project get DIFFERENT runtimes — the viewer's simply lacks the
+        write tools (structural read-only, not a runtime check).
+        """
+        role_key = project_role or "editor"
+        return await self.resolve_workspace(
+            workspace_id=f"{project.id}:{role_key}",
+            account_id=account_id,
+            db_url=project.db_url,
+            manifest_path=project.manifest_path,
+            workspace_dir=Path(project.dir_path),
+            project_id=project.id,
+            project_role=project_role,
+        )
+
+    async def resolve_workspace(
+        self,
+        *,
+        workspace_id: str,
+        account_id: str,
+        db_url: str,
+        manifest_path: str,
+        workspace_dir: Path,
+        project_id: str | None = None,
+        project_role: str | None = None,
+    ) -> TenantRuntime:
+        cached = self._runtimes.get(workspace_id)
         if cached is not None:
             return cached
 
-        lock = self._locks.setdefault(account.id, asyncio.Lock())
+        lock = self._locks.setdefault(workspace_id, asyncio.Lock())
         async with lock:
-            cached = self._runtimes.get(account.id)
+            cached = self._runtimes.get(workspace_id)
             if cached is not None:
                 return cached
-            runtime = await self._build_runtime(account)
-            self._runtimes[account.id] = runtime
+            runtime = await self._build_runtime(
+                account_id=account_id,
+                db_url=db_url,
+                manifest_path=manifest_path,
+                workspace_dir=workspace_dir,
+                project_id=project_id or workspace_id,
+                project_role=project_role,
+            )
+            self._runtimes[workspace_id] = runtime
             return runtime
 
-    async def _build_runtime(self, account: Account) -> TenantRuntime:
-        manifest_path = Path(account.manifest_path or self.tenant_dir(account.id) / "manifest.yaml")
+    async def _build_runtime(
+        self,
+        *,
+        account_id: str,
+        db_url: str,
+        manifest_path: str,
+        workspace_dir: Path,
+        project_id: str | None = None,
+        project_role: str | None = None,
+    ) -> TenantRuntime:
+        manifest_path = Path(manifest_path)
         if not manifest_path.is_file():
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text(BOOTSTRAP_MANIFEST, encoding="utf-8")
-
-        db_url = account.tenant_db_url or f"sqlite+aiosqlite:///{self.tenant_dir(account.id)}/tenant.db"
 
         semantic_service = SemanticModelService.from_yaml(manifest_path)
         schema = DynamicSchema()
@@ -150,28 +209,31 @@ class TenantManager:
         tool_registry = ToolRegistry()
         tool_registry.register(DiscoverModelTool(semantic_service))
         tool_registry.register(QueryDataTool(semantic_service, session_factory, observation_store=observation_store, schema=schema))
-        tool_registry.register(CreateRecordTool(semantic_service, session_factory, schema=schema))
-        tool_registry.register(UpdateRecordTool(semantic_service, session_factory, schema=schema))
         tool_registry.register(RenderViewTool(view_registry, observation_store))
-        tenant_root = self.tenant_dir(account.id)
-        tool_registry.register(DesignModelTool(workspace_dir=tenant_root))
-        tool_registry.register(EvolveSchemaTool(
-            semantic_service, db_engine=engine, schema=schema,
-            workspace_dir=tenant_root, default_manifest_path=manifest_path,
-            schema_evolution_enabled=True,
-        ))
-        tool_registry.register(InstallDomainTool(
-            semantic_service, session_factory, db_engine=engine, schema=schema,
-            workspace_dir=tenant_root, canonical_manifest_path=manifest_path,
-            default_manifest_path=manifest_path, schema_evolution_enabled=True,
-        ))
+        read_only = project_role == "viewer"
+        if not read_only:
+            tool_registry.register(CreateRecordTool(semantic_service, session_factory, schema=schema))
+            tool_registry.register(UpdateRecordTool(semantic_service, session_factory, schema=schema))
+            tool_registry.register(DesignModelTool(workspace_dir=workspace_dir))
+            tool_registry.register(EvolveSchemaTool(
+                semantic_service, db_engine=engine, schema=schema,
+                workspace_dir=workspace_dir, default_manifest_path=manifest_path,
+                schema_evolution_enabled=True,
+            ))
+            tool_registry.register(InstallDomainTool(
+                semantic_service, session_factory, db_engine=engine, schema=schema,
+                workspace_dir=workspace_dir, canonical_manifest_path=manifest_path,
+                default_manifest_path=manifest_path, schema_evolution_enabled=True,
+            ))
         tool_registry.register(InstallationStatusTool())
 
         agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())
 
-        logger.info("Tenant runtime built for account %s (db=%s)", account.id, db_url)
+        logger.info("Tenant runtime built for account %s project %s (db=%s)", account_id, project_id, db_url)
         return TenantRuntime(
-            account_id=account.id,
+            account_id=account_id,
+            project_id=project_id,
+            project_role=project_role,
             manifest_path=manifest_path,
             engine=engine,
             session_factory=session_factory,
@@ -184,8 +246,8 @@ class TenantManager:
             agent_runtime=agent_runtime,
         )
 
-    async def evict(self, account_id: str) -> None:
-        runtime = self._runtimes.pop(account_id, None)
+    async def evict(self, workspace_id: str) -> None:
+        runtime = self._runtimes.pop(workspace_id, None)
         if runtime is not None:
             await runtime.dispose()
 
