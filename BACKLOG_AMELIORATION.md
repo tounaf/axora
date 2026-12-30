@@ -763,5 +763,17 @@ le chat. Le chat pour les intents complexes, le clic pour le répétitif.
 - [ ] V4 — Soft-delete / audit trail des suppressions directes
       (actuellement hard delete, cohérent avec delete_record agent)
 
+**Correctif import en masse (post-test live MadaTech)** :
+- [x] `_map_and_convert_payload` tolère les noms de colonnes bruts
+      (ex. `hire_date` → attribut `date_embauche`) + cast UUID
+      non-UUID en string ne plante plus
+- [x] Outil agent `import_records` (batch ≤200, savepoint/ligne,
+      erreurs collectées par index, `unique_attribute` pour réimport
+      idempotent) — enregistré SaaS + legacy, guideline agent
+- [ ] Import avec clés étrangères métier (ex. `manager_id: "EMP001"`)
+      : nécessite résolution code→UUID — en attendant, la guideline
+      demande à l'agent d'exclure les champs relationnels et de lier
+      ensuite via update_record
+
 **Socle existant** : rows contiennent déjà l'ID ; MutationEngine valide
 les règles métier ; rôles projet déjà résolus.

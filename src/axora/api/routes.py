@@ -82,6 +82,8 @@ def _ensure_legacy() -> dict[str, Any]:
     tool_registry.register(QueryDataTool(semantic_service, AsyncSessionLocal))
     tool_registry.register(CreateRecordTool(semantic_service, AsyncSessionLocal))
     tool_registry.register(UpdateRecordTool(semantic_service, AsyncSessionLocal))
+    from axora.tools.import_records import ImportRecordsTool
+    tool_registry.register(ImportRecordsTool(semantic_service, AsyncSessionLocal))
     tool_registry.register(RenderViewTool(view_registry))
     tool_registry.register(DesignModelTool())
     tool_registry.register(EvolveSchemaTool(semantic_service))

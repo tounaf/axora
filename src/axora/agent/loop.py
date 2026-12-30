@@ -12,6 +12,7 @@ _TOOL_PROGRESS_MESSAGES = {
     "discover_model": "Exploration du modèle métier en cours…",
     "query_data": "Recherche dans les données en cours…",
     "create_record": "Création de l'enregistrement en cours…",
+    "import_records": "Import en masse des enregistrements en cours…",
     "update_record": "Mise à jour de l'enregistrement en cours…",
     "render_view": "Préparation de la visualisation en cours…",
 }
@@ -150,6 +151,17 @@ async def run_agent_loop(
             "`read_file` (paginated via offset/limit). When the user refers to an "
             "attached file, use its content to answer; for large files prefer "
             "read_file pages over assuming the excerpt is complete."
+        )
+    if "import_records" in tool_names:
+        system_instruction += (
+            "\n- To import MANY records at once (e.g. from an attached CSV/file), "
+            "use `import_records` with the full list in ONE call — never loop "
+            "create_record for bulk data. Map each row using the SEMANTIC "
+            "attribute names declared in the model (e.g. 'date_embauche', not "
+            "the raw CSV column 'hire_date'). Pass unique_attribute (e.g. an "
+            "employee code) to make re-imports idempotent. Do NOT include "
+            "relationship/foreign-key fields (e.g. manager_id) in rows — "
+            "they need internal record UUIDs; link them afterwards."
         )
     if "list_attachments" in tool_names:
         system_instruction += (

@@ -222,6 +222,8 @@ class TenantManager:
         if not read_only:
             tool_registry.register(CreateRecordTool(semantic_service, session_factory, schema=schema))
             tool_registry.register(UpdateRecordTool(semantic_service, session_factory, schema=schema))
+            from axora.tools.import_records import ImportRecordsTool
+            tool_registry.register(ImportRecordsTool(semantic_service, session_factory, schema=schema))
             tool_registry.register(DesignModelTool(workspace_dir=workspace_dir))
             tool_registry.register(EvolveSchemaTool(
                 semantic_service, db_engine=engine, schema=schema,

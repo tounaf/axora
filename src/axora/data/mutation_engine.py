@@ -115,11 +115,20 @@ class MutationEngine:
         return self._format_dict_output(dict(existing_row._mapping), entity_def)
 
     def _map_and_convert_payload(self, entity_def: EntityDefinition, payload: dict[str, Any]) -> dict[str, Any]:
-        """Dynamically converts semantic attribute keys to database column names and casts data types according to the manifest."""
+        """Dynamically converts semantic attribute keys to database column names and casts data types according to the manifest.
+
+        AX-16 : tolère aussi les noms de colonnes bruts (ex. 'hire_date'
+        au lieu de 'date_embauche') — résolus vers l'attribut correspondant
+        pourbenefier des conversions de type.
+        """
+        col_to_attr = {a.column: name for name, a in entity_def.attributes.items()}
         mapped: dict[str, Any] = {}
 
         for key, val in payload.items():
             attr_def = entity_def.attributes.get(key)
+            if attr_def is None and key in col_to_attr:
+                # Clé = nom de colonne brut → attribut sémantique sous-jacent
+                attr_def = entity_def.attributes[col_to_attr[key]]
             col_name = attr_def.column if attr_def else key
 
             if attr_def and attr_def.allowed_values and val not in attr_def.allowed_values:
@@ -131,7 +140,10 @@ class MutationEngine:
                 if attr_def.type == "date" and isinstance(val, str):
                     val = datetime.date.fromisoformat(val)
                 elif attr_def.type == "string" and key.endswith("_id") and isinstance(val, str):
-                    val = uuid.UUID(val)
+                    try:
+                        val = uuid.UUID(val)
+                    except ValueError:
+                        pass  # code métier non-UUID (ex. 'EMP001') — reste string
 
             if isinstance(val, str) and (col_name.endswith("_id") or col_name == entity_def.storage.id):
                 try:
