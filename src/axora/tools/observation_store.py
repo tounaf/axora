@@ -16,12 +16,14 @@ class ObservationStore:
         self._max = max_entries
         self._entries: dict[str, dict[str, Any]] = {}
 
-    def put(self, entity: str, records: list[dict[str, Any]]) -> str:
+    def put(self, entity: str, records: list[dict[str, Any]],
+            query: dict[str, Any] | None = None) -> str:
         self._prune()
         obs_id = f"obs-{uuid.uuid4().hex[:12]}"
         self._entries[obs_id] = {
             "entity": entity,
             "records": records,
+            "query": query,
             "created_at": time.monotonic(),
         }
         if len(self._entries) > self._max:
@@ -34,7 +36,11 @@ class ObservationStore:
         entry = self._entries.get(observation_id)
         if entry is None:
             return None
-        return {"entity": entry["entity"], "records": entry["records"]}
+        return {
+            "entity": entry["entity"],
+            "records": entry["records"],
+            "query": entry.get("query"),
+        }
 
     def _prune(self) -> None:
         now = time.monotonic()

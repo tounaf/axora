@@ -914,9 +914,102 @@
 
     function tableState(uid) {
       if (!window.__axoraTableState[uid]) {
-        window.__axoraTableState[uid] = { sortKey: null, sortDir: 1, page: 0, schema: null, schemaLoading: null };
+        window.__axoraTableState[uid] = { sortKey: null, sortDir: 1, page: 0, schema: null, schemaLoading: null, serverKey: null, serverData: null, serverLoading: false };
       }
       return window.__axoraTableState[uid];
+    }
+
+    // === AX-16 : pagination serveur + export (spec de requête persistée dans la vue) ===
+    function viewQuerySpec(d) {
+      const q = d && d.query;
+      return (q && q.entity) ? q : null;
+    }
+
+    async function fetchTablePage(el, payload, spec, st) {
+      if (st.serverLoading) return;
+      st.serverLoading = true;
+      const sort = st.sortKey
+        ? { field: st.sortKey, direction: st.sortDir === 1 ? 'asc' : 'desc' }
+        : (spec.sort || null);
+      const key = JSON.stringify({ sel: spec.select, f: spec.filters, s: sort, p: st.page });
+      st.serverKey = key;
+      try {
+        const pq = axoraProjectQs();
+        const resp = await fetch('/api/v1/records/query' + (pq ? '?' + pq : ''), {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entity: spec.entity, select: spec.select || null,
+            filters: spec.filters || [], sort: sort,
+            limit: AXORA_TABLE_PAGE_SIZE, offset: st.page * AXORA_TABLE_PAGE_SIZE,
+          }),
+        });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        // Page vide au-delà de la fin (ex. après suppression) → reculer
+        if ((!data.rows || !data.rows.length) && data.total > 0 && st.page > 0) {
+          st.page = Math.max(0, Math.ceil(data.total / AXORA_TABLE_PAGE_SIZE) - 1);
+          st.serverLoading = false;
+          await fetchTablePage(el, payload, spec, st);
+          return;
+        }
+        st.serverData = {
+          key,
+          rows: (data.rows || []).map(r => {
+            if (r && r.__rid == null) {
+              const v = r[data.id_column] || r.id;
+              if (v != null) r.__rid = v;
+            }
+            return r;
+          }),
+          total: data.total || 0,
+        };
+      } catch (e) {
+        st.serverData = { key, rows: [], total: 0, error: true };
+      } finally {
+        st.serverLoading = false;
+        renderTableView(el, payload);
+      }
+    }
+
+    async function exportViewData(payload) {
+      const d = payload.data || {};
+      const spec = viewQuerySpec(d);
+      const pq = axoraProjectQs();
+      let resp;
+      if (spec) {
+        resp = await fetch('/api/v1/records/export' + (pq ? '?' + pq : ''), {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entity: spec.entity, select: spec.select || null,
+            filters: spec.filters || [], sort: spec.sort || null,
+            format: 'csv', enrich: true,
+          }),
+        });
+      } else {
+        // Pas de spec (données inline) → export CSV des lignes chargées
+        const rows = d.rows || d.records || [];
+        const cols = d.columns || [];
+        const keys = cols.length ? cols.map(c => c.key) : (rows[0] ? Object.keys(rows[0]) : []);
+        const esc = v => '"' + String(v == null ? '' : (Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : v)).replace(/"/g, '""') + '"';
+        const csvText = '\uFEFF' + [keys.join(';')].concat(rows.map(r => keys.map(k => esc(r[k])).join(';'))).join('\n');
+        const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = ((d.entity || 'export') + '_' + new Date().toISOString().slice(0, 10) + '.csv');
+        a.click();
+        URL.revokeObjectURL(a.href);
+        return;
+      }
+      if (!resp.ok) { alert('Export impossible (HTTP ' + resp.status + ')'); return; }
+      const blob = await resp.blob();
+      const dispo = (resp.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)"?/);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = dispo ? dispo[1] : 'export.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
     }
 
     function ensureTableSchema(uid, entity) {
@@ -950,16 +1043,43 @@
     function renderTableView(el, payload) {
       const d = payload.data || {};
       const cols = d.columns || [];
-      const allRows = d.rows || [];
-      const entity = d.entity || null;
+      const spec = viewQuerySpec(d);
+      const entity = d.entity || (spec ? spec.entity : null);
       const writable = canWriteRecords() && !!entity;
       const uid = el.id;
       const st = tableState(uid);
-      const sorted = sortedTableRows(allRows, st);
-      const pageCount = Math.max(1, Math.ceil(sorted.length / AXORA_TABLE_PAGE_SIZE));
+
+      // Mode serveur : la vue porte la spec de requête → tri/pagination
+      // côté serveur (sous-ensemble filtré identique à la vue d'origine).
+      let serverMode = false;
+      let serverTotal = 0;
+      let allRows = d.rows || [];
+      if (spec) {
+        serverMode = true;
+        const srt = st.sortKey
+          ? { field: st.sortKey, direction: st.sortDir === 1 ? 'asc' : 'desc' }
+          : (spec.sort || null);
+        const neededKey = JSON.stringify({ sel: spec.select || null, f: spec.filters || [], s: srt, p: st.page });
+        if (!st.serverData || st.serverData.key !== neededKey) {
+          if (!st.serverLoading) fetchTablePage(el, payload, spec, st);
+          el.innerHTML = `<div class="px-4 py-8 text-center text-xs text-slate-400">Chargement…</div>`;
+          return;
+        }
+        if (st.serverData.error) {
+          el.innerHTML = `<div class="px-4 py-8 text-center text-xs text-red-400">Chargement des données impossible.</div>`;
+          return;
+        }
+        allRows = st.serverData.rows;
+        serverTotal = st.serverData.total;
+      }
+
+      const sorted = serverMode ? allRows : sortedTableRows(allRows, st);
+      const totalRows = serverMode ? serverTotal : sorted.length;
+      const pageCount = Math.max(1, Math.ceil(totalRows / AXORA_TABLE_PAGE_SIZE));
       if (st.page >= pageCount) st.page = pageCount - 1;
-      const pageRows = sorted.slice(st.page * AXORA_TABLE_PAGE_SIZE, (st.page + 1) * AXORA_TABLE_PAGE_SIZE);
-      const baseIdx = new Map(pageRows.map((r, i) => [r, st.page * AXORA_TABLE_PAGE_SIZE + i]));
+      const pageRows = serverMode ? allRows : sorted.slice(st.page * AXORA_TABLE_PAGE_SIZE, (st.page + 1) * AXORA_TABLE_PAGE_SIZE);
+      const baseIdx = new Map(pageRows.map((r, i) => [r, serverMode ? i : st.page * AXORA_TABLE_PAGE_SIZE + i]));
+      const rowLookup = serverMode ? pageRows : sorted;
 
       const cell = (c, r) => {
         const val = r[c.key];
@@ -979,7 +1099,8 @@
         <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
           <span>${escapeHtml(payload.title || 'Tableau')}</span>
           <span class="flex items-center gap-2">
-            <span class="text-[11px] text-slate-500 font-normal">${sorted.length} ligne(s)</span>
+            <span class="text-[11px] text-slate-500 font-normal">${totalRows} ligne(s)</span>
+            <button type="button" class="ax-export-records px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" title="Exporter en CSV">⤓ Exporter</button>
             ${writable ? `<button type="button" class="ax-add-record px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
           </span>
         </div>
@@ -987,7 +1108,7 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead>
               <tr class="bg-slate-50/50 border-b border-slate-200 text-slate-700 font-semibold">
-                ${cols.map(c => `<th class="py-2 px-3 ${allRows.length ? 'ax-sort cursor-pointer select-none hover:bg-slate-100' : ''}" data-sort-key="${escapeHtml(c.key)}">${escapeHtml(c.label)}${sortArrow(c.key)}</th>`).join('')}
+                ${cols.map(c => `<th class="py-2 px-3 ${totalRows ? 'ax-sort cursor-pointer select-none hover:bg-slate-100' : ''}" data-sort-key="${escapeHtml(c.key)}">${escapeHtml(c.label)}${sortArrow(c.key)}</th>`).join('')}
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
@@ -1010,7 +1131,8 @@
         ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur une ligne pour tout modifier · cliquer sur une cellule pour éditer · cliquer sur un titre pour trier.</div>' : ''}
       `;
       // AX-16 V3 : drag & drop — détecte une fois si l'entité a un attribut position
-      if (writable && entity && allRows.length > 1 && !st.sortKey && !st.dragChecked) {
+      // (désactivé en mode serveur : le réordonnancement dépasse la page courante)
+      if (writable && entity && !serverMode && allRows.length > 1 && !st.sortKey && !st.dragChecked) {
         st.dragChecked = true;
         ensureTableSchema(uid, entity).then(schema => {
           const attrs = schema && schema.attributes ? schema.attributes : {};
@@ -1018,7 +1140,7 @@
           if (posKey) { st.dragKey = posKey; renderTableView(el, payload); }
         });
       }
-      const dragEnabled = writable && !!st.dragKey && !st.sortKey && allRows.length > 1;
+      const dragEnabled = writable && !!st.dragKey && !st.sortKey && !serverMode && allRows.length > 1;
       // Tri
       el.querySelectorAll('th.ax-sort').forEach(th => {
         th.onclick = () => {
@@ -1036,6 +1158,8 @@
           renderTableView(el, payload);
         };
       });
+      const exportBtn = el.querySelector('.ax-export-records');
+      if (exportBtn) exportBtn.onclick = (e) => { e.stopPropagation(); exportViewData(payload); };
       if (!writable) return;
       const addBtn = el.querySelector('.ax-add-record');
       if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
@@ -1044,7 +1168,7 @@
         td.onclick = (e) => {
           e.stopPropagation();
           const tr = td.closest('tr');
-          const r = allRows[Number(tr.dataset.idx)];
+          const r = rowLookup[Number(tr.dataset.idx)];
           const rid = r && (r.__rid || r.id);
           const key = td.dataset.cellKey;
           if (rid && key) startInlineEdit(td, uid, entity, String(rid), key, r[key]);
@@ -1053,7 +1177,7 @@
       // Clic ligne → modale complète
       el.querySelectorAll('tbody tr[data-idx]').forEach(tr => {
         tr.onclick = () => {
-          const r = allRows[Number(tr.dataset.idx)];
+          const r = rowLookup[Number(tr.dataset.idx)];
           const rid = r && (r.__rid || r.id);
           if (rid) openRecordModal({ uid, entity, mode: 'edit', recordId: String(rid), row: r });
         };
@@ -1226,6 +1350,7 @@
           <span>${escapeHtml(payload.title || 'Grille')}</span>
           <span class="flex items-center gap-2">
             <span class="text-[11px] text-slate-400 font-normal">${cards.length} élément(s)</span>
+            <button type="button" class="ax-export-records px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" title="Exporter en CSV">⤓ Exporter</button>
             ${writable ? `<button type="button" class="ax-add-record px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
           </span>
         </div>
@@ -1244,6 +1369,8 @@
         </div>
         ${writable ? '<div class="pt-2 text-[10px] text-slate-400">Cliquer sur une carte pour modifier l\'enregistrement.</div>' : ''}
       `;
+      const exportBtn = el.querySelector('.ax-export-records');
+      if (exportBtn) exportBtn.onclick = (e) => { e.stopPropagation(); exportViewData(payload); };
       if (!writable) return;
       const addBtn = el.querySelector('.ax-add-record');
       if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
@@ -1261,6 +1388,9 @@
       const entry = (window.__axoraDynViews || {})[uid];
       const el = document.getElementById(uid);
       if (!entry || !el) return;
+      // Invalider le cache pagination serveur → re-fetch après CRUD
+      const st = (window.__axoraTableState || {})[uid];
+      if (st) { st.serverData = null; st.serverKey = null; }
       if (entry.kind === 'table') renderTableView(el, entry.payload);
       else if (entry.kind === 'grid') renderGridView(el, entry.payload);
     }

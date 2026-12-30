@@ -762,6 +762,18 @@ le chat. Le chat pour les intents complexes, le clic pour le répétitif.
       section PJ dans la modale, outil agent list_attachments)*
 - [ ] V4 — Soft-delete / audit trail des suppressions directes
       (actuellement hard delete, cohérent avec delete_record agent)
+- [x] Pagination serveur réelle : spec de requête persistée dans
+      l'observation → propagée au payload de vue (`data.query`) →
+      `POST /records/query` (mêmes filtres/tris, COUNT DISTINCT pk,
+      ORDER BY chemins relationnels) — le frontend pagine/serve 25
+      lignes/page sur TOUTE la table, plus seulement les 200 premières
+- [x] Export CSV/XLSX depuis les vues : `POST /records/export` respecte
+      les filtres de la vue (≤5000 lignes, BOM UTF-8, en-têtes = labels
+      manifeste) + fallback CSV client pour les vues sans spec ;
+      bouton « ⤓ Exporter » sur tables et grilles
+- [x] Fix enrichissement relations : libellé via attributs sémantiques
+      de la cible (avant : m.get("nom") sur colonnes brutes → UUID
+      brut pour les manifestes à colonnes ≠ noms d'attributs)
 
 **Correctif import en masse (post-test live MadaTech)** :
 - [x] `_map_and_convert_payload` tolère les noms de colonnes bruts

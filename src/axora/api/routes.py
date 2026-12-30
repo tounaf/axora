@@ -1,8 +1,11 @@
 import asyncio
+import csv
+import datetime
+import io
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
@@ -912,6 +915,157 @@ async def delete_record(entity: str, record_id: str, http_request: Request, proj
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# AX-16 — Pagination serveur + export CSV/XLSX (mêmes filtres que la vue)
+# ---------------------------------------------------------------------------
+
+EXPORT_MAX_ROWS = 5000
+
+
+class RecordsQueryRequest(BaseModel):
+    entity: str
+    select: list[str] | None = None
+    filters: list[dict[str, Any]] | None = None
+    sort: dict[str, Any] | None = None
+    limit: int = Field(default=50, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
+    enrich: bool = True
+
+
+class RecordsExportRequest(RecordsQueryRequest):
+    format: Literal["csv", "xlsx"] = "csv"
+    limit: int = Field(default=EXPORT_MAX_ROWS, ge=1, le=EXPORT_MAX_ROWS)
+
+
+def _query_engine_of(runtime: Any) -> Any:
+    from axora.data.query_engine import QueryEngine
+    return QueryEngine(_semantic_of(runtime), _schema_of(runtime))
+
+
+@router.post("/records/query")
+async def query_records_page(payload: RecordsQueryRequest, http_request: Request,
+                             project_id: str | None = None):
+    """Paginated read — same semantic filters as the originating view."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    entity_def = _entity_or_404(runtime, payload.entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Lecture directe indisponible dans ce mode.")
+    engine = _query_engine_of(runtime)
+    try:
+        async with sf() as session:
+            page = await engine.query_page(
+                session, payload.entity,
+                select_fields=payload.select, filters=payload.filters,
+                sort=payload.sort, limit=payload.limit, offset=payload.offset,
+                enrich=payload.enrich,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "entity": payload.entity,
+        "id_column": entity_def.storage.id,
+        "can_write": _can_write(runtime),
+        "total": page["total"],
+        "rows": page["rows"],
+    }
+
+
+def _export_cell(value: Any) -> Any:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(v) for v in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return value
+
+
+def _export_columns(entity_def: Any, rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """(header, key) — attributs du manifeste d'abord (label lisible), extras ensuite."""
+    cols: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    if entity_def is not None:
+        for name, attr in entity_def.attributes.items():
+            cols.append((attr.label or name, name))
+            seen.add(name)
+    pk = entity_def.storage.id if entity_def is not None else "id"
+    for row in rows:
+        for key in row.keys():
+            if key not in seen and key != pk:
+                cols.append((key, key))
+                seen.add(key)
+        if len(cols) > 200:  # garde-fou
+            break
+    return cols
+
+
+@router.post("/records/export")
+async def export_records(payload: RecordsExportRequest, http_request: Request,
+                         project_id: str | None = None):
+    """Export CSV/XLSX of the query — respects the view's filters."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    entity_def = _entity_or_404(runtime, payload.entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Export indisponible dans ce mode.")
+    engine = _query_engine_of(runtime)
+    try:
+        async with sf() as session:
+            page = await engine.query_page(
+                session, payload.entity,
+                select_fields=payload.select, filters=payload.filters,
+                sort=payload.sort, limit=payload.limit, offset=0,
+                enrich=payload.enrich,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    rows = page["rows"]
+    cols = _export_columns(entity_def, rows)
+    truncated = page["total"] > len(rows)
+    slug = "".join(c if c.isalnum() else "_" for c in (entity_def.label or payload.entity)).strip("_") or "export"
+    date_tag = datetime.datetime.now().strftime("%Y%m%d")
+
+    if payload.format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([h for h, _ in cols])
+        for row in rows:
+            writer.writerow([_export_cell(row.get(k)) for _, k in cols])
+        content = buf.getvalue().encode("utf-8-sig")  # BOM → Excel lit l'UTF-8
+        media = "text/csv; charset=utf-8"
+        ext = "csv"
+    else:
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = (entity_def.label or payload.entity)[:31]
+        ws.append([h for h, _ in cols])
+        for row in rows:
+            ws.append([_export_cell(row.get(k)) for _, k in cols])
+        buf = io.BytesIO()
+        wb.save(buf)
+        content = buf.getvalue()
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ext = "xlsx"
+
+    filename = f"{slug}_{date_tag}.{ext}"
+    return Response(
+        content=content, media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Export-Rows": str(len(rows)),
+            "X-Export-Total": str(page["total"]),
+            **({"X-Export-Truncated": "true"} if truncated else {}),
+        },
+    )
 
 
 @router.get("/views/types")

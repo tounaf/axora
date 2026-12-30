@@ -1,7 +1,7 @@
 import logging
 from decimal import Decimal
 from typing import Any
-from sqlalchemy import select
+from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from axora.data.dynamic_models import DynamicSchema, get_dynamic_table
 from axora.semantic.models import EntityDefinition
@@ -47,12 +47,51 @@ class QueryEngine:
         primary_table = get_dynamic_table(table_name, self._semantic_service, self._schema)
 
         stmt = select(primary_table)
-        joined_tables = set()
+        joined_tables: set = set()
         filters = filters or []
 
         logger.info(f"[QUERY ENGINE] Building SQL select for entity '{entity_name}' (table '{table_name}') with {len(filters)} filters.")
 
-        for flt in filters:
+        stmt, joined_tables = self._apply_filters(
+            stmt=stmt, joined_tables=joined_tables, entity_name=entity_name,
+            entity_def=entity_def, primary_table=primary_table,
+            table_name=table_name, filters=filters,
+        )
+
+        if group_by or measures:
+            return await self._execute_aggregation(
+                session=session,
+                entity_name=entity_name,
+                entity_def=entity_def,
+                primary_table=primary_table,
+                table_name=table_name,
+                stmt=stmt,
+                joined_tables=joined_tables,
+                group_by=group_by or [],
+                measures=measures or [],
+                sort=sort,
+                limit=limit,
+            )
+
+        # Tri sur requête simple (paths relationnels supportés)
+        stmt, _sorted = self._apply_sort(stmt, joined_tables, entity_name, entity_def,
+                                         primary_table, table_name, sort)
+
+        stmt = stmt.limit(min(limit, 200))
+        result = await session.execute(stmt)
+        rows = result.fetchall()
+
+        output = await self._serialize_rows(session, rows, entity_def, select_fields)
+
+        logger.info(f"[QUERY ENGINE SUCCESS] Returning {len(output)} mapped records.")
+        return output
+
+    def _apply_filters(
+        self, *, stmt, joined_tables: set, entity_name: str, entity_def: EntityDefinition,
+        primary_table, table_name: str, filters: list,
+    ):
+        """Apply semantic filter list to the statement (shared by execute_query/query_page)."""
+        for flt in filters or []:
             if isinstance(flt, (list, tuple)):
                 if len(flt) >= 3:
                     path, operator, value = flt[0], flt[1], flt[2]
@@ -83,47 +122,56 @@ class QueryEngine:
             if column is not None:
                 stmt = self._apply_filter(stmt, column, operator, value)
                 logger.info(f"[QUERY ENGINE] Applied filter: {path} {operator} '{value}'")
+        return stmt, joined_tables
 
-        if group_by or measures:
-            return await self._execute_aggregation(
-                session=session,
-                entity_name=entity_name,
-                entity_def=entity_def,
-                primary_table=primary_table,
-                table_name=table_name,
-                stmt=stmt,
-                joined_tables=joined_tables,
-                group_by=group_by or [],
-                measures=measures or [],
-                sort=sort,
-                limit=limit,
-            )
+    def _apply_sort(
+        self, stmt, joined_tables: set, entity_name: str, entity_def: EntityDefinition,
+        primary_table, table_name: str, sort: dict[str, Any] | None,
+    ):
+        """ORDER BY for plain (non-aggregate) queries — supports 'rel.attr' paths.
 
-        stmt = stmt.limit(min(limit, 200))
-        result = await session.execute(stmt)
-        rows = result.fetchall()
+        Returns (stmt, applied).
+        """
+        if not sort or not sort.get("field"):
+            return stmt, False
+        stmt, column = self._resolve_column(
+            stmt=stmt, joined_tables=joined_tables, entity_name=entity_name,
+            entity_def=entity_def, primary_table=primary_table,
+            table_name=table_name, path=sort["field"],
+        )
+        if column is None:
+            return stmt, False
+        direction = str(sort.get("direction") or "asc").lower()
+        stmt = stmt.order_by(column.desc() if direction == "desc" else column.asc())
+        # Tie-breaker PK pour une pagination stable
+        pk_col = entity_def.storage.id
+        if pk_col in primary_table.c:
+            stmt = stmt.order_by(primary_table.c[pk_col])
+        return stmt, True
 
+    async def _serialize_rows(
+        self, session: AsyncSession, rows: list, entity_def: EntityDefinition,
+        select_fields: list[str] | None, enrich: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Map raw SQL rows to semantic attribute dicts (+ PK + relations)."""
+        pk_col = entity_def.storage.id
         output = []
         for row in rows:
             row_mapping = dict(row._mapping)
             full_record = {}
 
-            # Populate direct entity attributes
             for attr_key, attr_def in entity_def.attributes.items():
                 col_name = attr_def.column
                 if col_name in row_mapping:
                     val = row_mapping[col_name]
                     full_record[attr_key] = _serialize_value(val)
 
-            # AX-16 : injecter la PK pour les vues interactives (édition directe)
-            pk_col = entity_def.storage.id
             if pk_col in row_mapping:
                 full_record[pk_col] = _serialize_value(row_mapping[pk_col])
 
-            # Dynamically enrich record with relationship properties
-            await self._enrich_record_with_relationships(session, entity_def, full_record, row_mapping)
+            if enrich:
+                await self._enrich_record_with_relationships(session, entity_def, full_record, row_mapping)
 
-            # Apply select_fields projection if specified
             if select_fields:
                 projected_record = {}
                 for field in select_fields:
@@ -140,9 +188,55 @@ class QueryEngine:
                 output.append(projected_record)
             else:
                 output.append(full_record)
-
-        logger.info(f"[QUERY ENGINE SUCCESS] Returning {len(output)} mapped records.")
         return output
+
+    async def query_page(
+        self,
+        session: AsyncSession,
+        entity_name: str,
+        select_fields: list[str] | None = None,
+        filters: list[dict[str, Any]] | None = None,
+        sort: dict[str, Any] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        enrich: bool = True,
+    ) -> dict[str, Any]:
+        """Server-side pagination : {rows, total} avec filtres + tri.
+
+        Partage exactement le même chemin de filtres que execute_query —
+        les vues interactives paginent donc sur le même sous-ensemble
+        que celui affiché initialement.
+        """
+        entity_def = self._semantic_service.get_entity_details(entity_name)
+        if not entity_def:
+            raise ValueError(f"Unknown target entity or synonym: '{entity_name}'")
+
+        table_name = entity_def.storage.table
+        primary_table = get_dynamic_table(table_name, self._semantic_service, self._schema)
+        pk_col = entity_def.storage.id
+
+        stmt = select(primary_table)
+        stmt, joined_tables = self._apply_filters(
+            stmt=stmt, joined_tables=set(), entity_name=entity_name,
+            entity_def=entity_def, primary_table=primary_table,
+            table_name=table_name, filters=filters or [],
+        )
+        stmt, sorted_ok = self._apply_sort(stmt, joined_tables, entity_name, entity_def,
+                                           primary_table, table_name, sort)
+        if not sorted_ok and pk_col in primary_table.c:
+            stmt = stmt.order_by(primary_table.c[pk_col])
+
+        # COUNT DISTINCT pk — les jointures one-to-many dupliqueraient sinon
+        count_stmt = (
+            stmt.order_by(None)
+            .with_only_columns(func.count(distinct(primary_table.c[pk_col])))
+        )
+        total = (await session.execute(count_stmt)).scalar() or 0
+
+        stmt = stmt.limit(max(1, min(int(limit), 5000))).offset(max(0, int(offset)))
+        rows = (await session.execute(stmt)).fetchall()
+        output = await self._serialize_rows(session, rows, entity_def, select_fields, enrich=enrich)
+        return {"rows": output, "total": int(total)}
 
     def _resolve_column(
         self,
@@ -448,8 +542,7 @@ class QueryEngine:
                     res = await session.execute(stmt)
                     rel_row = res.fetchone()
                     if rel_row:
-                        m = rel_row._mapping
-                        display_val = m.get("nom") or m.get("code") or m.get("name") or fk_val
+                        display_val = self._display_value(rel_row._mapping, target_entity_def) or fk_val
                         record[rel_name] = display_val
                         record[f"{rel_name}.nom"] = display_val
                     else:
@@ -483,8 +576,7 @@ class QueryEngine:
                     rel_rows = res.fetchall()
                     names = []
                     for r in rel_rows:
-                        m = r._mapping
-                        val = m.get("nom") or m.get("code") or m.get("name")
+                        val = self._display_value(r._mapping, target_entity_def)
                         if val:
                             names.append(str(val))
                     record[rel_name] = names
@@ -507,11 +599,32 @@ class QueryEngine:
                     rel_rows = res.fetchall()
                     names = []
                     for r in rel_rows:
-                        m = r._mapping
-                        val = m.get("nom") or m.get("prenom") or m.get("code")
+                        val = self._display_value(r._mapping, target_entity_def)
                         if val:
                             names.append(str(val))
                     record[rel_name] = names
+
+    _DISPLAY_ATTR_PRIORITY = (
+        "nom_complet", "full_name", "nom", "name", "title", "libelle",
+        "code", "prenom", "label",
+    )
+
+    @classmethod
+    def _display_value(cls, row_mapping: dict, entity_def: EntityDefinition | None):
+        """Libellé d'affichage d'une ligne cible — attributs sémantiques
+        d'abord (mappés vers leur colonne réelle), colonnes brutes ensuite."""
+        if entity_def is not None:
+            for wanted in cls._DISPLAY_ATTR_PRIORITY:
+                attr = entity_def.attributes.get(wanted)
+                if attr is not None:
+                    val = row_mapping.get(attr.column)
+                    if val:
+                        return val
+        for key in ("nom", "name", "code", "nom_complet", "full_name", "title", "libelle", "prenom"):
+            val = row_mapping.get(key)
+            if val:
+                return val
+        return None
 
     def _find_back_fk_column(
         self,

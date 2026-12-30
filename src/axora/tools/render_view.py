@@ -114,6 +114,7 @@ class RenderViewTool:
             if diagram_type:
                 data = {**data, "diagram_type": diagram_type}
 
+        query_spec = None
         # Diagrams render from 'source', not stored records — don't let an
         # observation_id clobber the payload.
         if observation_id and view_type != "diagram":
@@ -129,6 +130,7 @@ class RenderViewTool:
                 )
             data = entry["records"]
             entity_name = entity_name or entry["entity"]
+            query_spec = entry.get("query")
 
         if not self._view_registry.has(view_type):
             return ToolResult(
@@ -146,6 +148,7 @@ class RenderViewTool:
                 chart_type=chart_type,
                 label_field=label_field,
                 value_field=value_field,
+                query=query_spec,
             )
             return ToolResult(
                 status="success",

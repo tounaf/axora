@@ -27,7 +27,7 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
             return entity_def.label
         return _humanize(entity) if entity else "Données"
 
-    def build(self, data: Any, entity_name: str | None = None, title: str | None = None, description: str | None = None, **kwargs: Any) -> ViewPayload:
+    def build(self, data: Any, entity_name: str | None = None, title: str | None = None, description: str | None = None, query: dict[str, Any] | None = None, **kwargs: Any) -> ViewPayload:
         records: list[dict[str, Any]] = data if isinstance(data, list) else data.get("records", []) if isinstance(data, dict) else []
         entity = entity_name or (data.get("entity") if isinstance(data, dict) else "Données")
 
@@ -84,6 +84,9 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
                 "columns": [col.model_dump() for col in columns],
                 "rows": rows,
                 "total_count": len(records),
+                # Spec de requête d'origine → pagination serveur + export
+                # côté client (absent pour les données inline ou agrégats).
+                **({"query": query} if query else {}),
             },
         )
 
@@ -370,6 +373,7 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
         title: str = "Grille",
         description: str | None = None,
         entity_name: str | None = None,
+        query: dict[str, Any] | None = None,
         **kwargs: Any
     ) -> ViewPayload:
         records: list[dict[str, Any]] = []
@@ -434,5 +438,6 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
                 "records": records,
                 "columns": columns,
                 "id_column": (entity_def.storage.id if entity_def else "id"),
+                **({"query": query} if query else {}),
             },
         )

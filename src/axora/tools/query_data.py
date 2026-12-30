@@ -133,7 +133,17 @@ class QueryDataTool:
                     sort=sort,
                 )
                 logger.info(f"[TOOL SUCCESS] query_data retrieved {len(records)} records for entity '{entity}'.")
-                observation_id = self._observation_store.put(entity, records)
+                # Spec de requête conservée : les vues table/grid l'utilisent
+                # pour la pagination serveur et l'export (mêmes filtres).
+                query_spec = None
+                if not (group_by or measures):
+                    query_spec = {
+                        "entity": entity,
+                        "select": select_fields,
+                        "filters": filters or [],
+                        "sort": sort,
+                    }
+                observation_id = self._observation_store.put(entity, records, query=query_spec)
                 warnings = self._select_field_warnings(entity, select_fields, records)
                 warning_text = ""
                 if warnings:
