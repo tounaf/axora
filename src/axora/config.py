@@ -79,5 +79,18 @@ class Settings(BaseSettings):
     COMPACTION_BATCH: int = 40              # messages par appel de résumé
     VIEW_DATA_MAX_BYTES: int = 32768        # plafond JSON de vue persistée
 
+    # AX-12 P3 — Paiements (port PaymentProvider, jamais d'appel PSP direct)
+    # none = recharges manuelles admin uniquement.
+    PAYMENT_PROVIDER: str = "none"          # none|fedapay|stripe
+    PAYMENT_PUBLIC_URL: str = ""            # ex. https://app.axora.mg — base des URLs de retour/webhook
+    FEDAPAY_SECRET_KEY: str = ""
+    FEDAPAY_WEBHOOK_SECRET: str = ""
+    FEDAPAY_ENVIRONMENT: str = "sandbox"    # sandbox|live
+    STRIPE_SECRET_KEY: str = ""
+    STRIPE_WEBHOOK_SECRET: str = ""
+    # Packs de crédits JSON : [{"id","label","credits","amount","currency"}]
+    # amount en unité majeure (ex. Ariary pour MGA).
+    CREDIT_PACKS_JSON: str = ""
+
 
 settings = Settings()

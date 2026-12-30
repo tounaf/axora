@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from axora.api.routes import router as api_router
 from axora.auth.routes import router as auth_router
 from axora.billing.routes import router as billing_router
+from axora.payments.routes import router as payments_router
 
 logger = logging.getLogger("axora.health")
 
@@ -33,6 +34,7 @@ app.add_middleware(
 app.include_router(api_router)
 app.include_router(auth_router)
 app.include_router(billing_router)
+app.include_router(payments_router)
 
 # Static assets (vendored JS libs: echarts, mermaid) — offline-first
 WEB_DIR = Path("src/axora/web")

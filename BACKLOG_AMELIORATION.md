@@ -568,9 +568,9 @@ injectées — chaque domaine extractible en service HTTP sans casser le reste).
 
 #### P3 — Paiements automatiques
 
-- [ ] T12.13 — Port `PaymentProvider` (create_checkout, webhook,
+- [x] T12.13 — Port `PaymentProvider` (create_checkout, webhook,
       verify) — jamais d'appel PSP direct depuis billing.
-- [ ] T12.14 — Impl FedaPay (Mobile Money MG) puis Stripe ;
+- [x] T12.14 — Impl FedaPay (Mobile Money MG) puis Stripe ;
       webhook → `credit_ledger(+N, reason=payment)`.
 
 #### Transverse
