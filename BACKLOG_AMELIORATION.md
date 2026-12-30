@@ -686,9 +686,11 @@ manifest, conversations `axora_*` déjà scopés par projet), port
 - [x] O1 — Rôles : viewer = runtime sans outils d'écriture (structurel),
       guard 403 membership, endpoints `/org/members` (+ rôle projet,
       retrait, invitation email inconnu)
-- [ ] O2 — Outils chat control-plane : `org_overview`, `project_manage`,
-      `member_manage` + invitations par email (acceptation au login)
-- [ ] O3 — Frontend : sélecteur d'espaces sidebar + page org `/account`
+- [x] O2 — Outils chat control-plane : `org_overview`, `project_manage`,
+      `member_manage` + invitations par email (acceptation au login,
+      migration solo auto) — *commit b86de71, vérifié live sur :8018*
+- [~] O3 — Frontend : sélecteur d'espaces sidebar **fait** (b86de71) ;
+      reste page org `/account` (membres, invitations, suppression)
 - [ ] O4 — Billing pool org + quotas
 
 **Décisions actées** : une org par compte ; crédits **poolés au niveau
