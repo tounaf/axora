@@ -131,6 +131,17 @@ async def run_agent_loop(
         "`final_answer` instead of presenting the numbers as straightforward fact. Never invent "
         "totals — compute them from the observations, not by mental arithmetic over partial data."
     )
+    org_tool_names = {"org_overview", "project_manage", "member_manage"}
+    if org_tool_names & {t.get("function", {}).get("name") for t in tools_schema}:
+        system_instruction += (
+            "\n- For organization/workspace management requests ('crée un espace', "
+            "'ajoute un membre', 'qui a accès à quoi', 'mes espaces'), use the "
+            "org_overview / project_manage / member_manage tools — they act on the "
+            "control plane, NOT on business data. Always call org_overview first "
+            "to learn names and roles, refer to workspaces by their display name, "
+            "and explain in plain terms what changed (the user may need to switch "
+            "workspace via the selector)."
+        )
 
     for iteration in range(1, limit + 1):
         prompt = context.build_prompt()

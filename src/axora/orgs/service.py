@@ -355,6 +355,224 @@ class OrgService:
         logger.info("org: project %s '%s' created in org %s", project.id, project.name, org_id)
         return project
 
+    # ---------- project management helpers ----------
+
+    async def _caller_org_id(self, session, account_id: str) -> tuple[str, str]:
+        caller = await self._caller_org_role(session, account_id)
+        if caller is None:
+            raise ProjectAccessDenied("Aucune organisation.")
+        return caller
+
+    async def _require_project_admin(self, session, account_id: str, project_id: str) -> tuple[str, str]:
+        """Org owner/admin, or project admin — for workspace-level actions."""
+        org_id, org_role = await self._caller_org_id(session, account_id)
+        proj = (
+            await session.execute(
+                select(projects_table).where(
+                    projects_table.c.id == project_id,
+                    projects_table.c.org_id == org_id,
+                    projects_table.c.status == "active",
+                )
+            )
+        ).first()
+        if proj is None:
+            raise OrgError("Projet introuvaut dans votre organisation.")
+        if org_role in ("owner", "admin"):
+            return org_id, "admin"
+        pm = await self._project_member(session, project_id, account_id)
+        if pm is None or pm.role != "admin":
+            raise ProjectAccessDenied("Droit insuffisant sur cet espace.")
+        return org_id, "admin"
+
+    async def find_project(self, account_id: str, ref: str) -> Project:
+        """Resolve a project by id, slug or name within the caller's org."""
+        ref = (ref or "").strip()
+        if not ref:
+            raise OrgError("Espace requis (nom ou id).")
+        await self._ensure()
+        async with self._session_factory() as session:
+            org_id, _ = await self._caller_org_id(session, account_id)
+            row = (
+                await session.execute(
+                    select(projects_table).where(
+                        projects_table.c.org_id == org_id,
+                        projects_table.c.status == "active",
+                        (projects_table.c.id == ref)
+                        | (projects_table.c.slug == ref.lower())
+                        | (projects_table.c.name == ref),
+                    )
+                )
+            ).first()
+            if row is None:
+                raise OrgError(f"Espace « {ref} » introuvable — voir org_overview.")
+            return self._row_to_project(row)
+
+    async def rename_project(self, account_id: str, project_id: str, name: str) -> Project:
+        name = (name or "").strip()
+        if not name:
+            raise OrgError("Nom requis.")
+        await self._ensure()
+        async with self._session_factory() as session:
+            await self._require_project_admin(session, account_id, project_id)
+            await session.execute(
+                projects_table.update()
+                .where(projects_table.c.id == project_id)
+                .values(name=name[:160])
+            )
+            await session.commit()
+        row_project = await self.find_project(account_id, project_id)
+        return row_project
+
+    async def archive_project(self, account_id: str, project_id: str) -> None:
+        """Archive a workspace — data is kept, deferred drop per spec."""
+        await self._ensure()
+        async with self._session_factory() as session:
+            org_id, _ = await self._require_project_admin(session, account_id, project_id)
+            active = (
+                await session.execute(
+                    select(projects_table.c.id).where(
+                        projects_table.c.org_id == org_id,
+                        projects_table.c.status == "active",
+                    )
+                )
+            ).all()
+            if len(active) <= 1:
+                raise OrgError("Impossible d'archiver le dernier espace actif.")
+            await session.execute(
+                projects_table.update()
+                .where(projects_table.c.id == project_id)
+                .values(status="archived", archived_at=datetime.now(timezone.utc))
+            )
+            await session.commit()
+        logger.info("org: project %s archived by %s", project_id, account_id)
+
+    async def find_member(self, account_id: str, ref: str) -> str:
+        """Resolve a member to account_id by email or account id."""
+        ref = (ref or "").strip()
+        if not ref:
+            raise OrgError("Membre requis (email ou id).")
+        await self._ensure()
+        async with self._session_factory() as session:
+            org_id, _ = await self._caller_org_id(session, account_id)
+            if "@" not in ref:
+                # account id — must be an org member
+                pm = await self._membership(session, org_id, ref)
+                if pm is None:
+                    raise OrgError("Ce compte n'est pas membre de l'organisation.")
+                return ref
+            row = (
+                await session.execute(
+                    select(accounts_table.c.id)
+                    .where(accounts_table.c.email == ref.lower())
+                )
+            ).first()
+            if row is None:
+                raise OrgError(f"Aucun compte pour « {ref} ».")
+            if await self._membership(session, org_id, row.id) is None:
+                raise OrgError(f"« {ref} » n'est pas membre de l'organisation.")
+            return row.id
+
+    async def accept_pending_invites(self, account: Account) -> int:
+        """Accept org_invites matching the account email (called at login).
+
+        Returns the number of invites accepted. Solo accounts keep their
+        personal org only if no invite targets them; invited users join the
+        inviting org (their personal org is left as-is if it has other
+        members — personal orgs are single-member by construction)."""
+        await self._ensure()
+        email = (account.email or "").strip().lower()
+        accepted = 0
+        async with self._session_factory() as session:
+            invites = (
+                await session.execute(
+                    select(org_invites_table).where(
+                        org_invites_table.c.email == email,
+                        org_invites_table.c.status == "pending",
+                    )
+                )
+            ).all()
+            for inv in invites:
+                # One org per account: an existing membership in another org
+                # blocks the invite UNLESS it is a solo personal org — then
+                # the user migrates into the inviting org automatically.
+                existing = (
+                    await session.execute(
+                        select(
+                            organization_members_table.c.org_id,
+                            organization_members_table.c.org_role,
+                        )
+                        .where(
+                            organization_members_table.c.account_id == account.id,
+                            organization_members_table.c.status == "active",
+                        )
+                        .limit(1)
+                    )
+                ).first()
+                if existing is not None and existing.org_id != inv.org_id:
+                    others = (
+                        await session.execute(
+                            select(organization_members_table.c.account_id)
+                            .where(
+                                organization_members_table.c.org_id == existing.org_id,
+                                organization_members_table.c.status == "active",
+                            )
+                        )
+                    ).all()
+                    is_personal = existing.org_role == "owner" and len(others) == 1
+                    if not is_personal:
+                        await session.execute(
+                            org_invites_table.update()
+                            .where(org_invites_table.c.id == inv.id)
+                            .values(status="revoked")
+                        )
+                        continue
+                    await session.execute(
+                        organization_members_table.update()
+                        .where(
+                            organization_members_table.c.org_id == existing.org_id,
+                            organization_members_table.c.account_id == account.id,
+                        )
+                        .values(status="removed")
+                    )
+                # portable upsert: check then insert
+                mem = await self._membership(session, inv.org_id, account.id)
+                if mem is None:
+                    await session.execute(
+                        organization_members_table.insert().values(
+                            org_id=inv.org_id, account_id=account.id,
+                            org_role=inv.org_role or "member", status="active",
+                        )
+                    )
+                if inv.project_id:
+                    pm = await self._project_member(session, inv.project_id, account.id)
+                    if pm is None:
+                        await session.execute(
+                            project_members_table.insert().values(
+                                project_id=inv.project_id, account_id=account.id,
+                                role=inv.role or "editor", status="active",
+                                invited_by=inv.created_by,
+                            )
+                        )
+                    else:
+                        await session.execute(
+                            project_members_table.update()
+                            .where(
+                                project_members_table.c.project_id == inv.project_id,
+                                project_members_table.c.account_id == account.id,
+                            )
+                            .values(role=inv.role or "editor", status="active")
+                        )
+                await session.execute(
+                    org_invites_table.update()
+                    .where(org_invites_table.c.id == inv.id)
+                    .values(status="accepted")
+                )
+                accepted += 1
+            await session.commit()
+        if accepted:
+            logger.info("org: %d invite(s) accepted for %s", accepted, email)
+        return accepted
+
     async def org_overview(self, account_id: str) -> dict[str, Any]:
         """Org identity + caller role + visible projects."""
         await self._ensure()
@@ -687,7 +905,17 @@ class OrgService:
         """Remove a project assignment, or org membership entirely."""
         await self._ensure()
         async with self._session_factory() as session:
-            org_id, org_role = await self._require_org_admin(session, account_id)
+            caller = await self._caller_org_role(session, account_id)
+            if caller is None:
+                raise ProjectAccessDenied("Aucune organisation.")
+            org_id, org_role = caller
+            if org_role not in ("owner", "admin"):
+                if project_id is None:
+                    raise ProjectAccessDenied("Seul un owner/admin peut gérer les membres.")
+                # Project admins may remove members from their own project.
+                my_pm = await self._project_member(session, project_id, account_id)
+                if my_pm is None or my_pm.role != "admin":
+                    raise ProjectAccessDenied("Droit insuffisant sur cet espace.")
             if member_account_id == account_id and org_role == "owner":
                 raise OrgError("Le owner ne peut pas se retirer lui-même.")
             if project_id:

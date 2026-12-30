@@ -23,6 +23,7 @@ from axora.data.dynamic_models import build_dynamic_tables
 from axora.llm.provider import get_llm_adapter
 from axora.progress import ProgressCallback, ProgressEvent
 from axora.orgs.service import OrgError, ProjectAccessDenied, org_service
+from axora.orgs.tools import caller_account_id
 from axora.semantic.service import SemanticModelService
 from axora.tenants.manager import TenantRuntime, tenant_manager
 from axora.tools.create_record import CreateRecordTool
@@ -107,6 +108,7 @@ async def _resolve_runtime(request: Request, project_id: str | None = None) -> t
     if not settings.AUTH_REQUIRED:
         return _ensure_legacy(), None
     account = await current_account(request)
+    caller_account_id.set(account.id)
     await billing_service.ensure_trial(account.id)
     try:
         ctx = await org_service.ensure_personal_org(account)

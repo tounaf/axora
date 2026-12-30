@@ -77,6 +77,13 @@ async def login(payload: LoginRequest, response: Response) -> AccountOut:
     account = await auth_service.authenticate(payload.email, payload.password)
     if account is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email ou mot de passe incorrect.")
+    # AX-14: accept pending org invites for this email (no-op when the
+    # control-plane org schema is absent, e.g. legacy installs).
+    try:
+        from axora.orgs.service import org_service
+        await org_service.accept_pending_invites(account)
+    except Exception:  # noqa: BLE001 — invites must never block login
+        logger.exception("invite acceptance failed for %s", account.id)
     _set_session_cookie(response, account)
     return _account_out(account)
 

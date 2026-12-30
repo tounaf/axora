@@ -227,6 +227,18 @@ class TenantManager:
             ))
         tool_registry.register(InstallationStatusTool())
 
+        # AX-14 O2: control-plane tools (org/project/member management) —
+        # SaaS mode only, caller identity via ContextVar at request time.
+        if settings.AUTH_REQUIRED:
+            from axora.orgs.tools import (
+                MemberManageTool,
+                OrgOverviewTool,
+                ProjectManageTool,
+            )
+            tool_registry.register(OrgOverviewTool())
+            tool_registry.register(ProjectManageTool())
+            tool_registry.register(MemberManageTool())
+
         agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())
 
         logger.info("Tenant runtime built for account %s project %s (db=%s)", account_id, project_id, db_url)
