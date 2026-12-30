@@ -71,5 +71,13 @@ class Settings(BaseSettings):
     # Coût en crédits par message utilisateur traité par l'agent.
     CREDITS_PER_MESSAGE: int = 1
 
+    # AX-13 — Historique des conversations : fenêtre bornée pour le LLM
+    # (coût constant quel que soit la longueur) + compaction en résumé.
+    AGENT_HISTORY_WINDOW: int = 20          # messages verbatim max dans le prompt
+    AGENT_HISTORY_TOKEN_BUDGET: int = 6000  # ~24 Ko de texte d'historique max
+    COMPACTION_THRESHOLD: int = 30          # msgs non résumés au-delà fenêtre → resume
+    COMPACTION_BATCH: int = 40              # messages par appel de résumé
+    VIEW_DATA_MAX_BYTES: int = 32768        # plafond JSON de vue persistée
+
 
 settings = Settings()

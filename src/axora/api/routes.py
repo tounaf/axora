@@ -17,7 +17,8 @@ from axora.agent.runtime import AgentRuntime
 from axora.auth.deps import current_account
 from axora.billing.service import InsufficientCredits, billing_service
 from axora.config import settings
-from axora.conversations.repository import conversation_repo
+from axora.conversations.compaction import schedule_compaction
+from axora.conversations.store import InMemoryConversationStore
 from axora.data.dynamic_models import build_dynamic_tables
 from axora.llm.provider import get_llm_adapter
 from axora.progress import ProgressCallback, ProgressEvent
@@ -89,6 +90,7 @@ def _ensure_legacy() -> dict[str, Any]:
         "view_registry": view_registry,
         "tool_registry": tool_registry,
         "agent_runtime": agent_runtime,
+        "conversation_store": InMemoryConversationStore(),
     }
     logger.info("Axora bootstrap (legacy): ready.")
     return _legacy_runtime
@@ -144,6 +146,32 @@ def _extract_view(context: Any, view_registry: ViewRegistry) -> dict[str, Any] |
     return None
 
 
+def _store_of(runtime: Any) -> Any:
+    return runtime.conversation_store if isinstance(runtime, TenantRuntime) else runtime["conversation_store"]
+
+
+def _compact_view_for_storage(view: dict[str, Any] | None) -> tuple[str | None, dict[str, Any] | None]:
+    """Reduce a rendered view payload to compact storable data (AX-13 H3)."""
+    if not view or not isinstance(view, dict):
+        return None, None
+    view_type = view.get("view_type")
+    data = view.get("data")
+    if not view_type or not isinstance(data, dict):
+        return None, None
+    # Cap oversized collections — the view replays from data, not pixels.
+    if view_type == "table" and isinstance(data.get("rows"), list):
+        data = {**data, "rows": data["rows"][:100]}
+    elif view_type == "grid" and isinstance(data.get("cards"), list):
+        data = {**data, "cards": data["cards"][:50]}
+    stored = {"title": view.get("title"), "data": data}
+    try:
+        if len(json.dumps(stored, default=str, ensure_ascii=False)) > settings.VIEW_DATA_MAX_BYTES:
+            return view_type, None
+    except (TypeError, ValueError):
+        return view_type, None
+    return view_type, stored
+
+
 async def _process_chat_message(
     request: ChatRequest,
     runtime: Any,
@@ -156,37 +184,48 @@ async def _process_chat_message(
     else:
         agent_runtime = runtime["agent_runtime"]
         view_registry = runtime["view_registry"]
+    store = _store_of(runtime)
 
-    session = conversation_repo.get_or_create_session(request.conversation_id, owner_id=owner_id)
-    history = conversation_repo.get_history_for_agent(session.id, owner_id=owner_id)
-    conversation_repo.add_message(session.id, role="user", content=request.message, owner_id=owner_id)
+    meta = await store.get_or_create(request.conversation_id, first_user_message=request.message)
+    window = await store.context_for_agent(meta.id)
+    await store.append(meta.id, role="user", content=request.message)
 
     run_result = await agent_runtime.process_intent_with_context(
         user_message=request.message,
-        history=history,
+        history=window.messages,
+        history_prefix=window.summary,
         progress_callback=progress_callback,
-        context_entity=session.context_entity,
-        known_entities=list(session.known_entities),
+        context_entity=meta.context_entity,
+        known_entities=list(meta.known_entities),
     )
-    conversation_repo.add_message(session.id, role="assistant", content=run_result.response, owner_id=owner_id)
+
+    view = _extract_view(run_result.context, view_registry)
+    view_type, view_data = _compact_view_for_storage(view)
+    await store.append(
+        meta.id, role="assistant", content=run_result.response,
+        view_type=view_type, view_data=view_data,
+    )
 
     focus = extract_focus_entity(run_result.context)
-    if focus:
-        session.context_entity = focus
     known = extract_known_entities(run_result.context)
-    if known:
-        merged = list(dict.fromkeys([*session.known_entities, *known]))
-        session.known_entities = merged[:30]
+    merged_known = list(dict.fromkeys([*meta.known_entities, *known]))[:30]
+    await store.update_state(
+        meta.id,
+        context_entity=focus or meta.context_entity,
+        known_entities=merged_known,
+    )
+
+    schedule_compaction(store, meta.id, agent_runtime.llm_adapter)
 
     if owner_id:
         try:
-            await billing_service.debit(owner_id, settings.CREDITS_PER_MESSAGE, reason="usage", ref_id=session.id)
+            await billing_service.debit(owner_id, settings.CREDITS_PER_MESSAGE, reason="usage", ref_id=meta.id)
         except InsufficientCredits:
             pass  # solde contrôlé en amont ; on trace quand même l'usage
         try:
             await billing_service.record_usage(
                 account_id=owner_id,
-                conversation_id=session.id,
+                conversation_id=meta.id,
                 model=getattr(agent_runtime.llm_adapter, "model_name", None),
                 iterations=None,
                 credits_charged=settings.CREDITS_PER_MESSAGE,
@@ -195,9 +234,9 @@ async def _process_chat_message(
             logger.warning("billing: record_usage failed", exc_info=True)
 
     return ChatResponse(
-        conversation_id=session.id,
+        conversation_id=meta.id,
         response=run_result.response,
-        view=_extract_view(run_result.context, view_registry),
+        view=view,
         status="completed",
         degraded=run_result.context.degraded,
     )
@@ -288,31 +327,117 @@ async def stream_chat_message(request: ChatRequest, http_request: Request) -> St
 
 class MessageSchema(BaseModel):
     id: str
+    seq: int
     role: str
     content: str
     timestamp: str
+    view_type: str | None = None
+    view_data: dict[str, Any] | None = None
 
 
-class SessionSchema(BaseModel):
+class ConversationListItem(BaseModel):
     id: str
-    messages: list[MessageSchema]
+    title: str | None
+    message_count: int
     created_at: str
     updated_at: str
 
 
-@router.get("/conversations/{conversation_id}", response_model=SessionSchema)
-async def get_conversation_session(conversation_id: str, http_request: Request) -> SessionSchema:
-    """Retrieves full conversation message history for a session (owner-scoped)."""
-    _, owner_id = await _resolve_runtime(http_request)
-    session = conversation_repo.get_session(conversation_id, owner_id=owner_id)
-    if session is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation introuvable.")
-    return SessionSchema(
-        id=session.id,
-        messages=[MessageSchema(**m.model_dump()) for m in session.messages],
-        created_at=session.created_at,
-        updated_at=session.updated_at,
+class ConversationListResponse(BaseModel):
+    items: list[ConversationListItem]
+    next_cursor: str | None = None
+
+
+class SessionSchema(BaseModel):
+    id: str
+    title: str | None = None
+    messages: list[MessageSchema]
+    created_at: str
+    updated_at: str
+    next_cursor: str | None = None
+
+
+class RenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+
+
+@router.get("/conversations", response_model=ConversationListResponse)
+async def list_conversations(http_request: Request, cursor: str | None = None, limit: int = 50) -> ConversationListResponse:
+    """Lists the caller's conversations, most recent first (cursor-paginated)."""
+    runtime, _ = await _resolve_runtime(http_request)
+    items, next_cursor = await _store_of(runtime).list_conversations(cursor=cursor, limit=limit)
+    return ConversationListResponse(
+        items=[ConversationListItem(**vars(m) if not isinstance(m, dict) else m) for m in items],
+        next_cursor=next_cursor,
     )
+
+
+@router.post("/conversations", response_model=ConversationListItem, status_code=status.HTTP_201_CREATED)
+async def create_conversation(http_request: Request) -> ConversationListItem:
+    """Creates an empty conversation (optional — chat creates one lazily)."""
+    runtime, _ = await _resolve_runtime(http_request)
+    meta = await _store_of(runtime).get_or_create(None)
+    return ConversationListItem(
+        id=meta.id, title=meta.title, message_count=meta.message_count,
+        created_at=meta.created_at, updated_at=meta.updated_at,
+    )
+
+
+@router.get("/conversations/{conversation_id}", response_model=SessionSchema)
+async def get_conversation_session(
+    conversation_id: str,
+    http_request: Request,
+    cursor: str | None = None,
+    limit: int = 200,
+) -> SessionSchema:
+    """Retrieves conversation message history (owner-scoped via tenant store)."""
+    runtime, _ = await _resolve_runtime(http_request)
+    store = _store_of(runtime)
+    meta = await store.get_conversation(conversation_id)
+    if meta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation introuvable.")
+    messages, next_cursor = await store.list_messages(conversation_id, cursor=cursor, limit=limit)
+    return SessionSchema(
+        id=meta.id,
+        title=meta.title,
+        messages=[
+            MessageSchema(
+                id=m.id, seq=m.seq, role=m.role, content=m.content,
+                timestamp=m.created_at, view_type=m.view_type, view_data=m.view_data,
+            )
+            for m in messages
+        ],
+        created_at=meta.created_at,
+        updated_at=meta.updated_at,
+        next_cursor=next_cursor,
+    )
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationListItem)
+async def rename_conversation(
+    conversation_id: str, payload: RenameRequest, http_request: Request
+) -> ConversationListItem:
+    runtime, _ = await _resolve_runtime(http_request)
+    store = _store_of(runtime)
+    meta = await store.get_conversation(conversation_id)
+    if meta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation introuvable.")
+    await store.rename(conversation_id, payload.title)
+    meta = await store.get_conversation(conversation_id)
+    return ConversationListItem(
+        id=meta.id, title=meta.title, message_count=meta.message_count,
+        created_at=meta.created_at, updated_at=meta.updated_at,
+    )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conversation_id: str, http_request: Request) -> None:
+    runtime, _ = await _resolve_runtime(http_request)
+    store = _store_of(runtime)
+    meta = await store.get_conversation(conversation_id)
+    if meta is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation introuvable.")
+    await store.delete(conversation_id)
 
 
 @router.get("/model/overview")

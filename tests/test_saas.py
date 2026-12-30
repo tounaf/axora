@@ -13,7 +13,8 @@ from axora.billing.models import (
     usage_events_table,
 )
 from axora.billing.service import BillingService, InsufficientCredits
-from axora.conversations.repository import ConversationRepository
+from axora.config import settings
+from axora.conversations.store import InMemoryConversationStore
 
 
 @pytest_asyncio.fixture
@@ -92,18 +93,30 @@ async def test_billing_trial_and_debit(control_db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_conversation_repo_owner_isolation():
-    repo = ConversationRepository()
-    s1 = repo.get_or_create_session(owner_id="acc-A")
-    s2 = repo.get_or_create_session(s1.id, owner_id="acc-B")  # même id, autre owner → nouvelle session
-    assert s1.id == s2.id or s2 is not s1
-    # En fait ids identiques si fournis — la clé diffère :
-    assert repo.get_session(s1.id, owner_id="acc-A") is s1
-    assert repo.get_session(s1.id, owner_id="acc-B") is not s1
+async def test_conversation_store_window_and_persistence():
+    store = InMemoryConversationStore()
+    meta = await store.get_or_create(None, first_user_message="gère mes projets")
+    assert meta.title and "projets" in meta.title
 
-    repo.add_message(s1.id, "user", "bonjour", owner_id="acc-A")
-    assert repo.get_history_for_agent(s1.id, owner_id="acc-B") == []
-    assert len(repo.get_history_for_agent(s1.id, owner_id="acc-A")) == 1
+    for i in range(30):
+        await store.append(meta.id, "user" if i % 2 == 0 else "assistant", f"message {i} " * 20)
+
+    # Fenêtre bornée : jamais plus de AGENT_HISTORY_WINDOW messages verbatim
+    window = await store.context_for_agent(meta.id)
+    assert len(window.messages) <= settings.AGENT_HISTORY_WINDOW
+    assert window.messages[-1]["content"].startswith("message 29")
+
+    # Pagination curseur
+    items, cursor = await store.list_conversations(limit=10)
+    assert len(items) == 1
+    msgs, _ = await store.list_messages(meta.id, limit=5)
+    assert len(msgs) == 5 and msgs[0].seq == 1
+
+    # Renommage / suppression
+    await store.rename(meta.id, "Mes projets pro")
+    assert (await store.get_conversation(meta.id)).title == "Mes projets pro"
+    await store.delete(meta.id)
+    assert await store.get_conversation(meta.id) is None
 
 
 MANIFEST_A = """model:

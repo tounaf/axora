@@ -158,6 +158,7 @@ class AgentRuntime:
         context_entity: str | None = None,
         known_entities: list[str] | None = None,
         inherit_session_state: bool = False,
+        history_prefix: str | None = None,
     ) -> AgentRunResult:
         """Processes an intent and returns its request-local context for channel adapters.
 
@@ -176,6 +177,7 @@ class AgentRuntime:
             history=history or [],
             context_entity=context_entity,
             known_entities=known_entities or [],
+            history_prefix=history_prefix,
         )
         res = await run_agent_loop(
             user_message=user_message,

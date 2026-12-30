@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from axora.agent.runtime import AgentRuntime
 from axora.auth.service import Account
 from axora.config import settings
+from axora.conversations.store import SqlConversationStore, ensure_axora_tables
 from axora.data.dynamic_models import DynamicSchema
 from axora.llm.provider import get_llm_adapter
 from axora.semantic.service import SemanticModelService
@@ -65,6 +66,7 @@ class TenantRuntime:
     semantic_service: SemanticModelService
     schema: DynamicSchema
     observation_store: ObservationStore
+    conversation_store: Any
     tool_registry: ToolRegistry
     view_registry: ViewRegistry
     agent_runtime: AgentRuntime
@@ -133,8 +135,10 @@ class TenantManager:
         schema.build(semantic_service)
 
         engine = create_async_engine(db_url, echo=False, future=True)
+        await ensure_axora_tables(engine)
         session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         observation_store = ObservationStore()
+        conversation_store = SqlConversationStore(session_factory)
 
         view_registry = ViewRegistry()
         view_registry.register(DynamicTableViewBuilder(semantic_service))
@@ -174,6 +178,7 @@ class TenantManager:
             semantic_service=semantic_service,
             schema=schema,
             observation_store=observation_store,
+            conversation_store=conversation_store,
             tool_registry=tool_registry,
             view_registry=view_registry,
             agent_runtime=agent_runtime,

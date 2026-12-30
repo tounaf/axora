@@ -20,12 +20,19 @@ class AgentContext(BaseModel):
     plan_steps: list[str] = Field(default_factory=list)
     context_entity: str | None = None
     known_entities: list[str] = Field(default_factory=list)
+    history_prefix: str | None = None  # AX-13 : résumé roulant injecté avant la fenêtre
 
     def append_observation(self, tool_call: ToolCall, result: ToolResult) -> None:
         self.observations.append(Observation(tool_call=tool_call, result=result))
 
     def build_prompt(self) -> str:
         prompt_parts = []
+
+        if self.history_prefix:
+            prompt_parts.append("=== Conversation Summary (older exchanges, compressed) ===")
+            prompt_parts.append(self.history_prefix)
+            prompt_parts.append("=== End Summary ===")
+            prompt_parts.append("")
 
         if self.history:
             prompt_parts.append("=== Conversation History ===")

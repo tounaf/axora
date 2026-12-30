@@ -101,6 +101,18 @@
           <span>Outils</span>
         </a>
       </nav>
+      <!-- AX-13 : liste des conversations persistées -->
+      <div class="flex-1 flex flex-col min-h-0 mt-2">
+        <div class="px-3 pb-2 flex items-center justify-between">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Discussions</span>
+          <button onclick="newConversation()" class="text-slate-400 hover:text-white transition" title="Nouvelle discussion">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          </button>
+        </div>
+        <div id="conversationList" class="flex-1 overflow-y-auto px-2 space-y-0.5 pb-3">
+          <div class="text-[11px] text-slate-500 px-2 py-2">Chargement…</div>
+        </div>
+      </div>
     </div>
     <!-- Bottom Status Badge -->
     <div class="p-4 border-t border-slate-800/80">
@@ -343,6 +355,7 @@
     document.addEventListener('DOMContentLoaded', async () => {
       await initAuth();
       if (authRequired && document.getElementById('authModal').classList.contains('hidden') === false) return;
+      initConversations();
       loadModelInfo();
     });
 
@@ -402,7 +415,11 @@
 
           if (eventType === 'completed' && payload && typeof payload.response === 'string') {
             finalData = payload;
-            if (payload.conversation_id) activeConversationId = payload.conversation_id;
+            if (payload.conversation_id) {
+              activeConversationId = payload.conversation_id;
+              localStorage.setItem(convStorageKey, activeConversationId);
+              refreshConversationListDebounced();
+            }
             if (authRequired) populateAccount();
             setLoadingStatus(loadingId, 'Réponse prête.');
             return;
@@ -469,6 +486,96 @@
       `;
       stream.appendChild(div);
       scrollToBottom();
+    }
+
+    // ---- AX-13 : conversations persistées ----
+    let convStorageKey = 'axora_conv_legacy';
+    let convListDebounce = null;
+
+    function refreshConversationListDebounced() {
+      clearTimeout(convListDebounce);
+      convListDebounce = setTimeout(refreshConversationList, 800);
+    }
+
+    async function refreshConversationList() {
+      const el = document.getElementById('conversationList');
+      try {
+        const resp = await fetch('/api/v1/conversations?limit=50', { credentials: 'same-origin' });
+        if (!resp.ok) { el.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">Aucune discussion.</div>'; return; }
+        const data = await resp.json();
+        const items = data.items || [];
+        if (!items.length) {
+          el.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">Aucune discussion.</div>';
+          return;
+        }
+        el.innerHTML = items.map(c => `
+          <div onclick="openConversation('${c.id}')" class="group flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg cursor-pointer text-[12px] ${c.id === activeConversationId ? 'bg-blue-600/20 text-white' : 'text-slate-300 hover:bg-[#13233c] hover:text-white'} transition">
+            <span class="truncate flex-1">${escapeHtml(c.title || 'Discussion')}</span>
+            <button onclick="event.stopPropagation(); deleteConversation('${c.id}')" class="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition flex-shrink-0" title="Supprimer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+            </button>
+          </div>`).join('');
+      } catch (_) {
+        el.innerHTML = '<div class="text-[11px] text-slate-500 px-2 py-2">Indisponible.</div>';
+      }
+    }
+
+    function clearChatStream() {
+      document.getElementById('chatStream').innerHTML = '';
+    }
+
+    async function openConversation(id) {
+      activeConversationId = id;
+      localStorage.setItem(convStorageKey, id);
+      refreshConversationList();
+      clearChatStream();
+      try {
+        const resp = await fetch('/api/v1/conversations/' + encodeURIComponent(id), { credentials: 'same-origin' });
+        if (!resp.ok) { appendAgentResponseCard("Conversation introuvable."); return; }
+        const data = await resp.json();
+        (data.messages || []).forEach(m => {
+          if (m.role === 'user') {
+            appendUserMessage(m.content);
+          } else if (m.role === 'assistant') {
+            const vd = (m.view_type && m.view_data) ? { view_type: m.view_type, ...m.view_data } : null;
+            appendAgentResponseCard(m.content || '', vd, false);
+          }
+        });
+        scrollToBottom();
+      } catch (_) {
+        appendAgentResponseCard("Impossible de charger l'historique de cette discussion.");
+      }
+    }
+
+    function newConversation() {
+      activeConversationId = null;
+      localStorage.removeItem(convStorageKey);
+      clearChatStream();
+      document.getElementById('chatInput').focus();
+      refreshConversationList();
+    }
+
+    async function deleteConversation(id) {
+      try {
+        const resp = await fetch('/api/v1/conversations/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' });
+        if (!resp.ok && resp.status !== 204) return;
+      } catch (_) { return; }
+      if (activeConversationId === id) newConversation();
+      else refreshConversationList();
+    }
+
+    async function initConversations() {
+      let key = 'legacy';
+      if (authRequired) {
+        try {
+          const me = await fetch('/auth/me', { credentials: 'same-origin' });
+          if (me.ok) { const acc = await me.json(); key = acc.id || 'legacy'; }
+        } catch (_) {}
+      }
+      convStorageKey = 'axora_conv_' + key;
+      await refreshConversationList();
+      const last = localStorage.getItem(convStorageKey);
+      if (last) openConversation(last);
     }
 
     function appendLoadingCard() {
