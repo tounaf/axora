@@ -476,3 +476,169 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
                 **({"query": query} if query else {}),
             },
         )
+
+
+class DynamicCalendarViewBuilder(ViewBuilderInterface):
+    """Renders dated records as calendar events (congés, planning,
+    événements, échéances…).
+
+    Auto-détection :
+    - start/end : 1er/2e attribut de type date|datetime du manifeste
+      (ou clés heuristiques date*/debut/fin/start/end), surchargeable
+      via start_field/end_field.
+    - title : valeur d'affichage de la 1ʳᵉ relation many-to-one, sinon
+      1er attribut string, sinon label entité + id.
+    - kind : 1er attribut à allowed_values → couleur du (statut…).
+    """
+
+    _DATE_TYPES = {"date", "datetime", "timestamp"}
+    _DATE_KEY_RE = re.compile(r"date|debut|fin|start|end|echeance|deadline|jour", re.I)
+
+    def __init__(self, semantic_service: SemanticModelService | None = None) -> None:
+        self._semantic = semantic_service
+
+    @property
+    def view_type(self) -> str:
+        return "calendar"
+
+    @staticmethod
+    def _norm_date(value: Any) -> str | None:
+        """ISO date (YYYY-MM-DD) depuis str/date/datetime ; None si invalide."""
+        if value is None:
+            return None
+        s = str(value)
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+        return m.group(1) if m else None
+
+    def _pick_fields(self, records: list[dict], entity_def) -> tuple[str | None, str | None]:
+        keys = [k for r in records[:5] if isinstance(r, dict) for k in r.keys()]
+        keys = list(dict.fromkeys(keys))
+        date_keys = [k for k in keys if "." not in k and self._DATE_KEY_RE.search(k)]
+        if entity_def:
+            typed = [k for k, a in entity_def.attributes.items()
+                     if a.type in self._DATE_TYPES]
+            if typed:
+                return typed[0], (typed[1] if len(typed) > 1 else None)
+        if date_keys:
+            return date_keys[0], (date_keys[1] if len(date_keys) > 1 else None)
+        return None, None
+
+    def _title_for(self, rec: dict, entity_def, kind_key: str | None,
+                   rel_names: list[str]) -> str:
+        # 1) affichage de relation (ex. employe → « Tovo Andria »)
+        for rn in rel_names:
+            v = rec.get(rn)
+            if v:
+                return str(v)
+        # 2) premier attribut string non-date/non-kind
+        skip = {kind_key, "id"} | {k for k in rec if "." in k}
+        for k, v in rec.items():
+            if k in skip or v is None or isinstance(v, (dict, list)):
+                continue
+            if self._norm_date(v) and self._DATE_KEY_RE.search(k):
+                continue
+            s = str(v).strip()
+            if s:
+                return s
+        return "Événement"
+
+    def _detail_for(self, rec: dict, entity_def, used: set[str]) -> str:
+        parts = []
+        for k, v in rec.items():
+            if k in used or "." in k or v is None or isinstance(v, (dict, list)):
+                continue
+            s = str(v).strip()
+            if s and len(s) < 80:
+                parts.append(s)
+            if len(parts) >= 3:
+                break
+        return " · ".join(parts)
+
+    def build(
+        self,
+        data: Any,
+        title: str = "Calendrier",
+        description: str | None = None,
+        entity_name: str | None = None,
+        start_field: str | None = None,
+        end_field: str | None = None,
+        title_field: str | None = None,
+        query: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> ViewPayload:
+        records: list[dict[str, Any]] = []
+        if isinstance(data, dict):
+            records = data.get("rows") or data.get("records") or []
+            entity_name = entity_name or data.get("entity")
+        elif isinstance(data, list):
+            records = data
+
+        entity_def = (
+            self._semantic.get_entity_details(entity_name)
+            if (self._semantic and entity_name) else None
+        )
+        rel_names = list(entity_def.relationships.keys()) if entity_def else []
+
+        auto_start, auto_end = self._pick_fields(records, entity_def)
+        start_field = start_field or auto_start
+        end_field = end_field or auto_end
+
+        # kind = attribut à allowed_values prioritairement nommé
+        # statut/status/état (couleur parlante), sinon le 1er trouvé.
+        kind_key = None
+        if entity_def:
+            allowed = [k for k, a in entity_def.attributes.items() if a.allowed_values]
+            kind_key = next(
+                (k for k in allowed if re.search(r"statut|status|etat|state|phase", k, re.I)),
+                allowed[0] if allowed else None,
+            )
+        if not kind_key:
+            kind_key = next(
+                (k for k in (records[0].keys() if records else [])
+                 if not "." in k and k not in (start_field, end_field)), None)
+
+        rid_key = entity_def.storage.id if entity_def else "id"
+        events = []
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            start = self._norm_date(rec.get(start_field)) if start_field else None
+            if not start:
+                continue
+            end = self._norm_date(rec.get(end_field)) if end_field else start
+            if end and end < start:
+                end = start
+            kind = str(rec.get(kind_key)) if kind_key and rec.get(kind_key) is not None else None
+            used = {start_field, end_field, kind_key, rid_key}
+            title_txt = title_field and rec.get(title_field) or self._title_for(rec, entity_def, kind_key, rel_names)
+            ev = {
+                "id": str(rec.get(rid_key) or rec.get("id") or ""),
+                "title": str(title_txt),
+                "start": start,
+                "end": end or start,
+                "kind": kind,
+                "detail": self._detail_for(rec, entity_def, used | {title_field} if title_field else used),
+                "record_id": rec.get(rid_key) or rec.get("id"),
+                "record": rec,
+            }
+            events.append(ev)
+
+        events.sort(key=lambda e: (e["start"], e["end"]))
+        entity_label = (
+            (entity_def.label if entity_def and entity_def.label else None)
+            or _humanize(entity_name) if entity_name else "Événements"
+        )
+        return ViewPayload(
+            view_type="calendar",
+            title=title or f"Calendrier — {entity_label}",
+            description=description or f"{len(events)} événement(s)",
+            data={
+                "events": events,
+                "entity": entity_name,
+                "id_column": rid_key,
+                "fields": {"start": start_field, "end": end_field,
+                           "kind": kind_key, "title": title_field},
+                "records": records,
+                **({"query": query} if query else {}),
+            },
+        )

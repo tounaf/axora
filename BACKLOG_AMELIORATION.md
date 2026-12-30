@@ -890,3 +890,43 @@ trouvés et traités :
 - [ ] `data/seed.py` + `data/models.py` + `semantic/definitions/*.yaml` :
       domaine paroissial = profil démo/legacy volontaire
       (AUTH_REQUIRED=false ou `axora install --demo`) — hors SaaS
+
+---
+
+## AX-19 — Vue calendrier (planning, événements, congés)
+
+**Demande** : un type de vue `calendar` pour toute donnée planifiée —
+congés, événements, planning, échéances, RDV.
+
+**Livré** :
+
+- [x] `DynamicCalendarViewBuilder` (`views/builders.py`) :
+      auto-détection des champs date début/fin (`_pick_fields` :
+      `date_*`/`*_debut`/`start*` typés `date`/`datetime` d'abord),
+      titre = affichage de relation sinon 1er attribut texte,
+      `kind` = attribut `allowed_values` nommé statut/status/état
+      en priorité (couleur parlante), `detail` = résumé, spans
+      multi-jours, garde 62 jours, tri par date
+- [x] Enregistrement runtime SaaS (`tenants/manager.py`) + legacy
+      (`api/routes.py`)
+- [x] `render_view` : params `start_field`/`end_field`/`title_field`
+      + guideline agent « préférer calendar pour données datées »
+- [x] Frontend `renderCalendarView` : grille mensuelle Lu→Di,
+      navigation ‹Mois/Aujourd'hui/Mois›, chips colorés par `kind`
+      (badges sémantiques existants), événements multi-jours
+      (chip au début, pastille ensuite), « +n autres », anneau
+      aujourd'hui, clic événement → modale d'édition, « + Ajouter »
+- [x] CRUD : `applyRecordToView`/`removeRecordFromView` mettent à
+      jour `d.records` (le calendrier reconstruit ses events à
+      chaque rendu — pas de payload `events` figé côté client)
+- [x] Payload : `query` propagé (cohérent avec table/grid/chart)
+- [x] Vérifié live : 3 congés Tovo Andria → 3 événements
+      2027-01-04→05, 2027-03-08→12, 2027-06-14→25, kind=statut
+      (« Approuvé » → vert)
+
+**Limites / suite possible** :
+
+- [ ] Vue semaine / jour (aujourd'hui = mois seul)
+- [ ] Filtres par employé/type dans la vue calendrier
+- [ ] Congés : `duree_jours` calculé + workflow validation +
+      décrément `solde_conge` (cf. reliquat AX-16)

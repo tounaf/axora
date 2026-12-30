@@ -75,6 +75,18 @@ class RenderViewTool:
                         "sum/avg/min/max measure, then 'count'."
                     ),
                 },
+                "start_field": {
+                    "type": "string",
+                    "description": "Date column for event start when view_type is 'calendar' (auto-detected otherwise).",
+                },
+                "end_field": {
+                    "type": "string",
+                    "description": "Date column for event end when view_type is 'calendar' (defaults to start_field).",
+                },
+                "title_field": {
+                    "type": "string",
+                    "description": "Column used as event title when view_type is 'calendar' (auto-detected otherwise).",
+                },
                 "diagram_type": {
                     "type": "string",
                     "description": "Diagram subtype when view_type is 'diagram' (flowchart, er, org, sequence, gantt, mindmap...).",
@@ -105,6 +117,9 @@ class RenderViewTool:
         observation_id = arguments.get("observation_id")
         diagram_type = arguments.get("diagram_type")
         source = arguments.get("source")
+        start_field = arguments.get("start_field")
+        end_field = arguments.get("end_field")
+        title_field = arguments.get("title_field")
 
         if source or diagram_type:
             if not isinstance(data, dict):
@@ -148,6 +163,9 @@ class RenderViewTool:
                 chart_type=chart_type,
                 label_field=label_field,
                 value_field=value_field,
+                start_field=start_field,
+                end_field=end_field,
+                title_field=title_field,
                 query=query_spec,
             )
             return ToolResult(

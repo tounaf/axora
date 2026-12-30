@@ -184,6 +184,15 @@ async def run_agent_loop(
             "message to the user — do not invent causes (missing file, wrong "
             "environment) and do not run unrelated diagnostics."
         )
+    if "render_view" in tool_names:
+        system_instruction += (
+            "\n- View types: 'table' for record lists, 'grid' for visual cards, "
+            "'chart' for aggregations, 'calendar' for DATED/planning data "
+            "(congés, événements, planning, échéances, RDV) — use it whenever "
+            "records have date fields and the user asks to see a schedule. "
+            "'diagram' for Mermaid diagrams. Prefer 'calendar' over 'table' "
+            "when the request mentions dates/planning/calendrier."
+        )
     if "list_attachments" in tool_names:
         system_instruction += (
             "\n- Files can be attached to business records: use `list_attachments` "

@@ -821,6 +821,16 @@
             <div id="${uid}" class="axora-diagram overflow-x-auto"></div>
           </div>
         `;
+      } else if (viewData && viewData.view_type === 'calendar' && viewData.data) {
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'calendar', payload: viewData };
+        dynViewIds.push(uid);
+        viewHtml = `
+          <div class="axora-view border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs mt-3" id="${uid}-wrap">
+            <div id="${uid}"></div>
+          </div>
+        `;
       } else if (viewData && viewData.view_type === 'grid' && viewData.data) {
         const uid = 'axv-' + Math.random().toString(36).slice(2);
         window.__axoraDynViews = window.__axoraDynViews || {};
@@ -901,6 +911,7 @@
         else if (entry.kind === 'diagram') renderMermaidView(el, entry.payload);
         else if (entry.kind === 'table') renderTableView(el, entry.payload);
         else if (entry.kind === 'grid') renderGridView(el, entry.payload);
+        else if (entry.kind === 'calendar') renderCalendarView(el, entry.payload);
       } catch (e) {
         el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Visualisation indisponible.</div>';
       }
@@ -1400,6 +1411,155 @@
       input.addEventListener('click', (ev) => ev.stopPropagation());
     }
 
+    // === AX-17 : vue calendrier (congés, planning, événements, échéances) ===
+    const CAL_WEEKDAYS = ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di'];
+    const CAL_MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+      'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+
+    function calNormDate(v) {
+      const m = String(v || '').match(/(\d{4}-\d{2}-\d{2})/);
+      return m ? m[1] : null;
+    }
+    function calAddDays(iso, n) {
+      const d = new Date(iso + 'T00:00:00');
+      d.setDate(d.getDate() + n);
+      return d.toISOString().slice(0, 10);
+    }
+    function calendarEventsFromRecords(d) {
+      const recs = d.records || [];
+      const f = d.fields || {};
+      const idCol = d.id_column || 'id';
+      const events = [];
+      for (const r of recs) {
+        if (!r || typeof r !== 'object') continue;
+        const start = calNormDate(r[f.start]);
+        if (!start) continue;
+        let end = calNormDate(r[f.end]) || start;
+        if (end < start) end = start;
+        // Titre : valeur d'affichage de relation (clé K dont « K.nom »
+        // existe dans la ligne), sinon 1er string non-date/non-kind.
+        let title = '';
+        for (const k of Object.keys(r)) {
+          if (!k.includes('.') && r[k + '.nom'] !== undefined && r[k]) { title = String(r[k]); break; }
+        }
+        if (!title) {
+          for (const [k, v] of Object.entries(r)) {
+            if (k.includes('.') || v == null || typeof v === 'object') continue;
+            if (k === f.kind || k === idCol || k === f.start || k === f.end) continue;
+            if (calNormDate(v) && /date|debut|fin|start|end|jour/i.test(k)) continue;
+            const s = String(v).trim();
+            if (s) { title = s; break; }
+          }
+        }
+        events.push({
+          id: String(r[idCol] || r.id || ''),
+          title: title || 'Événement',
+          start, end,
+          kind: f.kind && r[f.kind] != null ? String(r[f.kind]) : null,
+          record_id: r[idCol] || r.id || null,
+          record: r,
+        });
+      }
+      return events.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+    }
+
+    function renderCalendarView(el, payload) {
+      const d = payload.data || {};
+      const entity = d.entity || null;
+      const writable = canWriteRecords() && !!entity;
+      const uid = el.id;
+      if (!el._calCursor) el._calCursor = { y: new Date().getFullYear(), m: new Date().getMonth() };
+      const cur = el._calCursor;
+      const events = calendarEventsFromRecords(d);
+      // Index jour → events (multi-jours : chip complet au début, pastille sinon)
+      const byDay = {};
+      for (const ev of events) {
+        let day = ev.start;
+        let guard = 0;
+        while (day <= ev.end && guard++ < 62) {
+          (byDay[day] = byDay[day] || []).push({ ev, first: day === ev.start });
+          day = calAddDays(day, 1);
+        }
+      }
+      const todayIso = new Date().toISOString().slice(0, 10);
+      // Grille du mois : cellules Lu→Di
+      const first = new Date(cur.y, cur.m, 1);
+      const startOffset = (first.getDay() + 6) % 7; // Lu=0
+      const daysInMonth = new Date(cur.y, cur.m + 1, 0).getDate();
+      const cells = [];
+      for (let i = 0; i < startOffset; i++) cells.push(null);
+      for (let day = 1; day <= daysInMonth; day++) {
+        cells.push({ iso: `${cur.y}-${String(cur.m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`, day });
+      }
+      while (cells.length % 7) cells.push(null);
+      const totalInMonth = Object.keys(byDay).filter(k => k.startsWith(`${cur.y}-${String(cur.m + 1).padStart(2, '0')}`)).length;
+
+      el.innerHTML = `
+        <div class="px-4 py-2.5 bg-gradient-to-r from-blue-50/80 via-slate-50 to-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
+          <span class="flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-blue-500 inline-block"></span>${escapeHtml(payload.title || 'Calendrier')}</span>
+          <span class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-500 font-normal">${events.length} événement(s)</span>
+            <button type="button" class="ax-cal-nav px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" data-dir="-1">‹ Mois</button>
+            <button type="button" class="ax-cal-today px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100">Aujourd'hui</button>
+            <button type="button" class="ax-cal-nav px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" data-dir="1">Mois ›</button>
+            ${writable ? `<button type="button" class="ax-cal-add px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
+          </span>
+        </div>
+        <div class="px-4 pt-2 pb-1 flex items-center justify-between">
+          <span class="text-sm font-bold text-slate-800">${CAL_MONTHS[cur.m]} ${cur.y}</span>
+          <span class="text-[10px] text-slate-400">${totalInMonth} jour(s) avec événement ce mois</span>
+        </div>
+        <div class="px-4 pb-4">
+          <div class="grid grid-cols-7 gap-px bg-slate-200 border border-slate-200 rounded-lg overflow-hidden text-[10px]">
+            ${CAL_WEEKDAYS.map(w => `<div class="bg-slate-100 text-slate-500 font-semibold text-center py-1.5 uppercase tracking-wide">${w}</div>`).join('')}
+            ${cells.map(c => {
+              if (!c) return '<div class="bg-slate-50/60 min-h-[76px]"></div>';
+              const evs = byDay[c.iso] || [];
+              const shown = evs.slice(0, 3);
+              const overflow = evs.length - shown.length;
+              const isToday = c.iso === todayIso;
+              const isWeekend = (new Date(c.iso + 'T00:00:00').getDay() % 6 === 0);
+              return `<div class="bg-white min-h-[76px] p-1 ${isWeekend ? 'bg-slate-50/50' : ''} ${isToday ? 'ring-2 ring-inset ring-blue-400' : ''}">
+                <div class="text-[10px] font-semibold ${isToday ? 'text-blue-600' : 'text-slate-500'} mb-0.5">${c.day}</div>
+                <div class="space-y-0.5">
+                  ${shown.map(({ ev, first }) => `
+                    <button type="button" class="ax-cal-event w-full text-left text-[9px] leading-tight px-1 py-0.5 rounded truncate ${first ? '' : 'opacity-80'}" data-eid="${escapeHtml(ev.id)}" title="${escapeHtml(ev.title + (ev.kind ? ' · ' + ev.kind : '') + ' (' + ev.start + ' → ' + ev.end + ')')}" style="${axoraBadgeStyle(ev.kind || ev.title)}">${first ? escapeHtml(ev.title) : '▪'}</button>`).join('')}
+                  ${overflow > 0 ? `<div class="text-[9px] text-slate-400 px-1">+${overflow} autre(s)</div>` : ''}
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+        ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur un événement pour le modifier.</div>' : ''}
+      `;
+
+      el.querySelectorAll('.ax-cal-nav').forEach(btn => {
+        btn.onclick = () => {
+          cur.m += Number(btn.dataset.dir);
+          if (cur.m < 0) { cur.m = 11; cur.y--; }
+          if (cur.m > 11) { cur.m = 0; cur.y++; }
+          renderCalendarView(el, payload);
+        };
+      });
+      const todayBtn = el.querySelector('.ax-cal-today');
+      if (todayBtn) todayBtn.onclick = () => {
+        const n = new Date();
+        cur.y = n.getFullYear(); cur.m = n.getMonth();
+        renderCalendarView(el, payload);
+      };
+      if (!writable) return;
+      const addBtn = el.querySelector('.ax-cal-add');
+      if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
+      el.querySelectorAll('.ax-cal-event').forEach(btn => {
+        btn.onclick = () => {
+          const ev = events.find(e => String(e.id) === btn.dataset.eid);
+          if (ev && ev.record_id) {
+            openRecordModal({ uid, entity, mode: 'edit', recordId: String(ev.record_id), record: ev.record });
+          }
+        };
+      });
+    }
+
     function gridCardFromRecord(rec, columns) {
       const card = { title: '', subtitle: '', badges: [], meta: [], image: null };
       let badgeCount = 0;
@@ -1482,6 +1642,7 @@
       if (st) { st.serverData = null; st.serverKey = null; }
       if (entry.kind === 'table') renderTableView(el, entry.payload);
       else if (entry.kind === 'grid') renderGridView(el, entry.payload);
+      else if (entry.kind === 'calendar') renderCalendarView(el, entry.payload);
     }
 
     let __recordModalCtx = null;
@@ -1660,6 +1821,22 @@
         if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
         d.records = records;
         d.total_count = records.length;
+      } else if (entry.kind === 'calendar') {
+        // Le calendrier se reconstruit depuis d.records à chaque rendu.
+        const records = d.records || [];
+        const rid = record ? String(record[idCol] || record.id || '') : '';
+        let rec = records.find(r => String(r[idCol] || r.id || '') === rid);
+        if (!rec && ctx.mode === 'edit') rec = records.find(r => String(r[idCol] || r.id || '') === String(ctx.recordId));
+        if (!rec) { rec = {}; records.push(rec); }
+        for (const [name, attr] of Object.entries(attrs)) {
+          const col = attr.column || name;
+          if (record && record[name] !== undefined) {
+            rec[name] = record[name];
+            if (col !== name && col in rec) rec[col] = record[name];
+          }
+        }
+        if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
+        d.records = records;
       }
       axoraRefreshView(ctx.uid);
     }
@@ -1672,7 +1849,7 @@
       if (entry.kind === 'table') {
         d.rows = (d.rows || []).filter(r => String(r.__rid || r.id || '') !== rid);
         d.total_count = d.rows.length;
-      } else if (entry.kind === 'grid') {
+      } else if (entry.kind === 'grid' || entry.kind === 'calendar') {
         const idCol = d.id_column || 'id';
         d.records = (d.records || []).filter(r => String(r[idCol] || r.id || '') !== rid);
         d.total_count = d.records.length;

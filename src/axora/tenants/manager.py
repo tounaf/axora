@@ -212,6 +212,8 @@ class TenantManager:
         view_registry.register(DynamicChartViewBuilder())
         view_registry.register(DynamicMetricCardsBuilder())
         view_registry.register(DynamicGridViewBuilder(semantic_service))
+        from axora.views.builders import DynamicCalendarViewBuilder
+        view_registry.register(DynamicCalendarViewBuilder(semantic_service))
         view_registry.register(DiagramViewBuilder())
 
         tool_registry = ToolRegistry()
