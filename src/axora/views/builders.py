@@ -37,7 +37,11 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
         if records:
             keys = list(records[0].keys())
             for key in keys:
-                if key in ("id", f"{entity_def.storage.table}_id" if entity_def else None):
+                skip = {"id"}
+                if entity_def:
+                    skip.add(entity_def.storage.id)
+                    skip.add(f"{entity_def.storage.table}_id")
+                if key in skip:
                     continue
 
                 attr_def = entity_def.attributes.get(key) if entity_def else None
@@ -317,9 +321,15 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
         if not records:
             return []
         entity_def = self._semantic.get_entity_details(entity) if (self._semantic and entity) else None
+        skip_keys = {"id"}
+        if entity_def:
+            skip_keys.add(entity_def.storage.id)
+            skip_keys.add(f"{entity_def.storage.table}_id")
         columns = []
         title_used = False
         for key, value in records[0].items():
+            if key in skip_keys:
+                continue
             key_lower = key.lower()
             attr_def = entity_def.attributes.get(key) if entity_def else None
             role = "meta"

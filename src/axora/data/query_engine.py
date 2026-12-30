@@ -115,6 +115,11 @@ class QueryEngine:
                     val = row_mapping[col_name]
                     full_record[attr_key] = _serialize_value(val)
 
+            # AX-16 : injecter la PK pour les vues interactives (édition directe)
+            pk_col = entity_def.storage.id
+            if pk_col in row_mapping:
+                full_record[pk_col] = _serialize_value(row_mapping[pk_col])
+
             # Dynamically enrich record with relationship properties
             await self._enrich_record_with_relationships(session, entity_def, full_record, row_mapping)
 
@@ -130,6 +135,8 @@ class QueryEngine:
                         if col_name in row_mapping:
                             val = row_mapping[col_name]
                             projected_record[field] = _serialize_value(val)
+                if pk_col in full_record:
+                    projected_record[pk_col] = full_record[pk_col]
                 output.append(projected_record)
             else:
                 output.append(full_record)
