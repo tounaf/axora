@@ -1,3 +1,4 @@
+import datetime
 import json
 from typing import Any
 from pydantic import BaseModel, Field
@@ -27,6 +28,19 @@ class AgentContext(BaseModel):
 
     def build_prompt(self) -> str:
         prompt_parts = []
+
+        now = datetime.datetime.now().astimezone()
+        _WEEKDAYS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+        _MONTHS = ["", "janvier", "février", "mars", "avril", "mai", "juin",
+                   "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+        prompt_parts.append("=== Current Date ===")
+        prompt_parts.append(
+            f"Aujourd'hui : {_WEEKDAYS[now.weekday()]} {now.day} "
+            f"{_MONTHS[now.month]} {now.year} ({now:%Y-%m-%d %H:%M}"
+            + (f" {now.tzname()}" if now.tzname() else "")
+            + ") — référence pour 'aujourd'hui', 'demain', 'cette semaine' et les dates par défaut."
+        )
+        prompt_parts.append("")
 
         if self.history_prefix:
             prompt_parts.append("=== Conversation Summary (older exchanges, compressed) ===")
