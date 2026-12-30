@@ -75,6 +75,17 @@ class RenderViewTool:
                         "sum/avg/min/max measure, then 'count'."
                     ),
                 },
+                "diagram_type": {
+                    "type": "string",
+                    "description": "Diagram subtype when view_type is 'diagram' (flowchart, er, org, sequence, gantt, mindmap...).",
+                },
+                "source": {
+                    "type": "string",
+                    "description": (
+                        "Mermaid source for view_type 'diagram' (e.g. 'flowchart TD', 'erDiagram', "
+                        "'gantt' for timelines). Provide this instead of observation_id."
+                    ),
+                },
                 "data": {
                     "type": "object",
                     "description": "Payload containing records, series, or metric cards (ignored when observation_id is provided).",
@@ -92,8 +103,20 @@ class RenderViewTool:
         value_field = arguments.get("value_field")
         data = arguments.get("data", {})
         observation_id = arguments.get("observation_id")
+        diagram_type = arguments.get("diagram_type")
+        source = arguments.get("source")
 
-        if observation_id:
+        if source or diagram_type:
+            if not isinstance(data, dict):
+                data = {}
+            if source:
+                data = {**data, "source": source}
+            if diagram_type:
+                data = {**data, "diagram_type": diagram_type}
+
+        # Diagrams render from 'source', not stored records — don't let an
+        # observation_id clobber the payload.
+        if observation_id and view_type != "diagram":
             entry = self._observation_store.get(observation_id)
             if entry is None:
                 return ToolResult(

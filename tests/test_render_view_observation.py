@@ -123,3 +123,45 @@ async def test_query_data_returns_observation_id(tools, in_memory_db):
     entry = store.get(result.data["observation_id"])
     assert entry["entity"] == "Membre"
     assert len(entry["records"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_query_data_warns_on_unknown_select_fields(in_memory_db):
+    session_factory, semantic_service = in_memory_db
+    store = ObservationStore()
+    query_tool = QueryDataTool(semantic_service, session_factory, observation_store=store)
+
+    result = await query_tool.execute({
+        "entity": "Membre",
+        "select": ["nom", "champ_inexistant"],
+    })
+    assert result.status == "success"
+    warnings = result.data.get("warnings") or []
+    assert warnings, "expected a warning for the dropped select field"
+    assert warnings[0]["code"] == "UNKNOWN_SELECT_FIELDS"
+    assert "champ_inexistant" in warnings[0]["fields"]
+    assert "nom" in warnings[0]["available_fields"]
+    # records still returned, projected on resolved fields only
+    assert all("nom" in r for r in result.data["records"])
+
+
+@pytest.mark.asyncio
+async def test_render_view_diagram_gantt_source(tools):
+    from axora.views.builders import DiagramViewBuilder
+
+    _, view_registry, _ = tools
+    view_registry.register(DiagramViewBuilder())
+    store = ObservationStore()
+    view_tool = RenderViewTool(view_registry, observation_store=store)
+
+    gantt = "gantt\n    title Planning\n    dateFormat YYYY-MM-DD\n    section Projet\n    Tache A :a1, 2026-12-29, 2027-01-03"
+    result = await view_tool.execute({
+        "view_type": "diagram",
+        "diagram_type": "gantt",
+        "source": gantt,
+        "title": "Planning",
+    })
+    assert result.status == "success"
+    payload = result.data["data"]
+    assert payload["diagram_type"] == "gantt"
+    assert payload["source"] == gantt

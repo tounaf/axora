@@ -202,7 +202,7 @@ def test_diagram_view_builder_mermaid():
 
 def test_diagram_view_builder_invalid_type_falls_back():
     builder = DiagramViewBuilder()
-    payload = builder.build({"diagram_type": "mindmap", "source": "x"})
+    payload = builder.build({"diagram_type": "inexistant", "source": "x"})
     assert payload.data["diagram_type"] == "flowchart"
 
 

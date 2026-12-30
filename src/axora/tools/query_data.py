@@ -134,6 +134,10 @@ class QueryDataTool:
                 )
                 logger.info(f"[TOOL SUCCESS] query_data retrieved {len(records)} records for entity '{entity}'.")
                 observation_id = self._observation_store.put(entity, records)
+                warnings = self._select_field_warnings(entity, select_fields, records)
+                warning_text = ""
+                if warnings:
+                    warning_text = " ATTENTION: " + warnings[0]["message"]
                 return ToolResult(
                     status="success",
                     data={
@@ -141,11 +145,12 @@ class QueryDataTool:
                         "count": len(records),
                         "records": records,
                         "observation_id": observation_id,
+                        **({"warnings": warnings} if warnings else {}),
                     },
                     message=(
                         f"{len(records)} record(s) retrieved. Pass 'observation_id' "
                         f"('{observation_id}') to render_view to display them without "
-                        "copying rows."
+                        "copying rows." + warning_text
                     ),
                 )
         except Exception as exc:
@@ -155,3 +160,34 @@ class QueryDataTool:
                 error_code="QUERY_EXECUTION_ERROR",
                 message=f"Failed to execute query for entity '{entity}': {exc}",
             )
+
+    def _select_field_warnings(
+        self,
+        entity: str,
+        select_fields: list[str] | None,
+        records: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Detect select fields that were silently dropped by the engine."""
+        if not select_fields or not records:
+            return []
+        entity_def = self._semantic_service.get_entity_details(entity)
+        if entity_def is None:
+            return []
+        sample_keys: set[str] = set()
+        for rec in records[:5]:
+            sample_keys.update(rec.keys())
+        missing = [f for f in select_fields if f not in sample_keys]
+        if not missing:
+            return []
+        rels = sorted(entity_def.relationships.keys())
+        available = sorted(entity_def.attributes.keys()) + rels + [f"{r}.nom" for r in rels]
+        return [{
+            "code": "UNKNOWN_SELECT_FIELDS",
+            "fields": missing,
+            "available_fields": available,
+            "message": (
+                f"Champs ignorés (inconnus pour '{entity}'): {', '.join(missing)}. "
+                f"Champs disponibles: {', '.join(available) or 'aucun'}. "
+                "Relancez query_data avec des champs valides."
+            ),
+        }]

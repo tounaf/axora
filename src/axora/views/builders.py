@@ -74,7 +74,7 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
         )
 
 
-_DIAGRAM_TYPES = {"flowchart", "er", "org", "sequence", "graph"}
+_DIAGRAM_TYPES = {"flowchart", "er", "org", "sequence", "graph", "gantt", "timeline", "mindmap", "pie"}
 _GRID_ROLES = {"title", "subtitle", "badge", "image", "meta"}
 
 
