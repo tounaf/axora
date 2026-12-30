@@ -174,6 +174,16 @@ async def run_agent_loop(
             "as its photo in table/grid views and in the record's attachment "
             "section. Use `list_attachments` to see what is already linked."
         )
+    if "evolve_schema" in tool_names:
+        system_instruction += (
+            "\n- When the user asks for a capability the model does not track "
+            "yet (new entity like 'congés', new attribute), use `evolve_schema`: "
+            "first describe the change in business terms and get explicit "
+            "confirmation, then call it with confirmed=true. NEVER pass "
+            "manifest_path. If the tool returns an error, relay its actual "
+            "message to the user — do not invent causes (missing file, wrong "
+            "environment) and do not run unrelated diagnostics."
+        )
     if "list_attachments" in tool_names:
         system_instruction += (
             "\n- Files can be attached to business records: use `list_attachments` "

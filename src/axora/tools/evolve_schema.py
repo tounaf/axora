@@ -62,7 +62,11 @@ class EvolveSchemaTool:
             "that is not tracked yet (e.g. 'add scholarship tracking'). "
             "Accepts 'changes' with optional 'add_entities', 'add_attributes' "
             "({Entity: {attr: {column,type,description?}}}) and 'add_relationships' "
-            "({Entity: {rel: {target,cardinality,column?}}}). Additive only — "
+            "({Entity: {rel: {target,cardinality,column?}}}). Attribute types: "
+            "string, text, integer, number, boolean, date, datetime. "
+            "Cardinality values use hyphens: one-to-one, one-to-many, "
+            "many-to-one, many-to-many. Do NOT pass manifest_path — the "
+            "active project manifest is used automatically. Additive only — "
             "removals and type changes are rejected. The manifest is versioned "
             "and the database schema is migrated immediately. Describe the change "
             "to the user in business terms and get explicit confirmation first."
@@ -83,7 +87,7 @@ class EvolveSchemaTool:
                 },
                 "manifest_path": {
                     "type": "string",
-                    "description": "Manifest file to evolve (default: the active SEMANTIC_MODEL_PATH).",
+                    "description": "Leave empty — the active project manifest is resolved automatically.",
                 },
                 "apply_to_db": {
                     "type": "boolean",
@@ -135,19 +139,45 @@ class EvolveSchemaTool:
         manifest_path = Path(
             arguments.get("manifest_path") or default_manifest
         ).expanduser()
-        if not manifest_path.is_absolute() and self._workspace_dir is not None:
-            manifest_path = self._workspace_dir / manifest_path
-        if not manifest_path.is_file():
+        # Tolérance de chemin : l'agent peut passer un chemin relatif au
+        # repo (ex. data/orgs/<org>/<projet>/manifest.yaml) alors que le
+        # runtime s'attend à workspace_dir/<path>. On essaie dans l'ordre :
+        # tel quel (cwd/absolu) → sous workspace_dir → défaut du runtime.
+        candidates = [manifest_path]
+        if self._workspace_dir is not None and not manifest_path.is_absolute():
+            candidates.append(self._workspace_dir / manifest_path)
+        candidates.append(Path(default_manifest).expanduser())
+        resolved = next((c for c in candidates if c.is_file()), None)
+        if resolved is None:
             return ToolResult(status="error", error_code="MANIFEST_NOT_FOUND",
-                              message=f"Manifest introuvable : {manifest_path}")
+                              message=(
+                                  f"Manifest introuvable : {manifest_path}. "
+                                  "Ne passez pas manifest_path — le manifeste "
+                                  "actif du projet est utilisé par défaut."
+                              ))
+        manifest_path = resolved
 
         raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         model_dict = raw.get("model", raw) if isinstance(raw, dict) else {}
         entities = model_dict.get("entities") or {}
 
+        # Normalisation tolérante : les LLM écrivent souvent 'many_to_one'
+        # au lieu de 'many-to-one' — on corrige avant validation.
+        def _norm_changes(obj: Any) -> Any:
+            if isinstance(obj, dict):
+                return {
+                    k: (v.replace("_", "-") if k == "cardinality" and isinstance(v, str)
+                        else _norm_changes(v))
+                    for k, v in obj.items()
+                }
+            if isinstance(obj, list):
+                return [_norm_changes(v) for v in obj]
+            return obj
+
         merged = copy.deepcopy(model_dict)
         merged_entities = merged.setdefault("entities", {})
         rejections: list[str] = []
+        changes = _norm_changes(changes)
 
         # --- add_entities ---
         for name, entity in (changes.get("add_entities") or {}).items():

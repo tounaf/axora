@@ -845,3 +845,14 @@ OCR sur les images, image principale explicite (vs convention
       (tabular-nums), dates subtiles, rayures de lignes, en-têtes
       uppercase, cartes KPI dégradées colorées, accent dans les titres
       de vues table/grid
+- [x] evolve_schema : résolution de manifest_path tolérante (chemin
+      repo-relatif, workspace_dir, défaut runtime) + normalisation
+      `many_to_one`→`many-to-one` + description outillée (types,
+      cardinalités, ne pas passer manifest_path) — corrige l'échec
+      « manifeste introuvable » du module congés MadaTech
+- [x] Guideline agent : evolve_schema → proposer en termes métier,
+      confirmed=true, relayer le vrai message d'erreur (fini les
+      diagnostics inventés type installation_status)
+- [x] Module Congé MadaTech : entité Conge (type_conge, dates,
+      statut à allowed_values, motif, relation employe) + solde_conge
+      sur Employe — labels FR, badges colorés, migration DB appliquée
