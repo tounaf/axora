@@ -908,28 +908,78 @@
       return activeProjectId ? ('project_id=' + encodeURIComponent(activeProjectId)) : '';
     }
 
+    // === AX-16 V2 : état par vue tableau (tri, pagination, schéma) ===
+    const AXORA_TABLE_PAGE_SIZE = 25;
+    window.__axoraTableState = window.__axoraTableState || {};
+
+    function tableState(uid) {
+      if (!window.__axoraTableState[uid]) {
+        window.__axoraTableState[uid] = { sortKey: null, sortDir: 1, page: 0, schema: null, schemaLoading: null };
+      }
+      return window.__axoraTableState[uid];
+    }
+
+    function ensureTableSchema(uid, entity) {
+      const st = tableState(uid);
+      if (st.schema) return Promise.resolve(st.schema);
+      if (st.schemaLoading) return st.schemaLoading;
+      const pq = axoraProjectQs();
+      st.schemaLoading = fetch('/api/v1/records/schema?entity=' + encodeURIComponent(entity) + (pq ? '&' + pq : ''), { credentials: 'same-origin' })
+        .then(r => r.ok ? r.json() : null)
+        .then(s => { st.schema = s; return s; })
+        .catch(() => null);
+      return st.schemaLoading;
+    }
+
+    function sortedTableRows(rows, st) {
+      if (!st.sortKey) return rows;
+      const dir = st.sortDir;
+      const val = r => {
+        const v = r[st.sortKey];
+        if (v === null || v === undefined) return '';
+        const n = Number(v);
+        return isFinite(n) && String(v).trim() !== '' ? n : String(v);
+      };
+      return [...rows].sort((a, b) => {
+        const va = val(a), vb = val(b);
+        if (va === vb) return 0;
+        return (va < vb ? -1 : 1) * dir;
+      });
+    }
+
     function renderTableView(el, payload) {
       const d = payload.data || {};
       const cols = d.columns || [];
-      const rows = d.rows || [];
+      const allRows = d.rows || [];
       const entity = d.entity || null;
       const writable = canWriteRecords() && !!entity;
       const uid = el.id;
+      const st = tableState(uid);
+      const sorted = sortedTableRows(allRows, st);
+      const pageCount = Math.max(1, Math.ceil(sorted.length / AXORA_TABLE_PAGE_SIZE));
+      if (st.page >= pageCount) st.page = pageCount - 1;
+      const pageRows = sorted.slice(st.page * AXORA_TABLE_PAGE_SIZE, (st.page + 1) * AXORA_TABLE_PAGE_SIZE);
+      const baseIdx = new Map(pageRows.map((r, i) => [r, st.page * AXORA_TABLE_PAGE_SIZE + i]));
+
       const cell = (c, r) => {
         const val = r[c.key];
+        const editable = writable && (r.__rid || r.id) && c.data_type !== 'badge' && c.data_type !== 'tags';
+        const cls = editable ? 'ax-cell-edit cursor-text hover:bg-blue-50/60' : '';
+        const dataAttrs = editable ? ` data-cell-key="${escapeHtml(c.key)}"` : '';
         if (c.data_type === 'badge' && val) {
-          return `<td class="py-2 px-3"><span class="px-2 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-full">${escapeHtml(String(val))}</span></td>`;
+          return `<td class="py-2 px-3 ${cls}"${dataAttrs}><span class="px-2 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-full">${escapeHtml(String(val))}</span></td>`;
         }
         if (c.data_type === 'tags' && Array.isArray(val)) {
-          return `<td class="py-2 px-3">${val.map(t => `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] rounded mr-1">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
+          return `<td class="py-2 px-3 ${cls}"${dataAttrs}>${val.map(t => `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] rounded mr-1">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
         }
-        return `<td class="py-2 px-3">${escapeHtml(val != null ? String(val) : '-')}</td>`;
+        return `<td class="py-2 px-3 ${cls}"${dataAttrs}>${escapeHtml(val != null ? String(val) : '-')}</td>`;
       };
+      const sortArrow = (key) => st.sortKey === key ? (st.sortDir === 1 ? ' ↑' : ' ↓') : '';
       el.innerHTML = `
         <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
           <span>${escapeHtml(payload.title || 'Tableau')}</span>
           <span class="flex items-center gap-2">
-            <span class="text-[11px] text-slate-500 font-normal">${rows.length} ligne(s)</span>
+            <span class="text-[11px] text-slate-500 font-normal">${sorted.length} ligne(s)</span>
             ${writable ? `<button type="button" class="ax-add-record px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
           </span>
         </div>
@@ -937,30 +987,140 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead>
               <tr class="bg-slate-50/50 border-b border-slate-200 text-slate-700 font-semibold">
-                ${cols.map(c => `<th class="py-2 px-3">${escapeHtml(c.label)}</th>`).join('')}
+                ${cols.map(c => `<th class="py-2 px-3 ${allRows.length ? 'ax-sort cursor-pointer select-none hover:bg-slate-100' : ''}" data-sort-key="${escapeHtml(c.key)}">${escapeHtml(c.label)}${sortArrow(c.key)}</th>`).join('')}
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              ${rows.map((r, i) => `
-                <tr class="hover:bg-slate-50 transition ${writable && (r.__rid || r.id) ? 'cursor-pointer' : ''}" data-idx="${i}">
+              ${pageRows.map((r, i) => `
+                <tr class="hover:bg-slate-50 transition ${writable && (r.__rid || r.id) ? 'cursor-pointer' : ''}" data-idx="${baseIdx.get(r)}">
                   ${cols.map(c => cell(c, r)).join('')}
                 </tr>
               `).join('')}
             </tbody>
           </table>
         </div>
-        ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur une ligne pour modifier l\'enregistrement.</div>' : ''}
+        ${pageCount > 1 ? `
+        <div class="px-4 py-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+          <span>Page ${st.page + 1}/${pageCount}</span>
+          <span class="flex gap-1">
+            <button type="button" class="ax-page px-2 py-0.5 rounded border border-slate-200 ${st.page === 0 ? 'opacity-40' : 'hover:bg-slate-50'}" data-dir="-1" ${st.page === 0 ? 'disabled' : ''}>‹ Préc.</button>
+            <button type="button" class="ax-page px-2 py-0.5 rounded border border-slate-200 ${st.page >= pageCount - 1 ? 'opacity-40' : 'hover:bg-slate-50'}" data-dir="1" ${st.page >= pageCount - 1 ? 'disabled' : ''}>Suiv. ›</button>
+          </span>
+        </div>` : ''}
+        ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur une ligne pour tout modifier · cliquer sur une cellule pour éditer · cliquer sur un titre pour trier.</div>' : ''}
       `;
+      // Tri
+      el.querySelectorAll('th.ax-sort').forEach(th => {
+        th.onclick = () => {
+          const key = th.dataset.sortKey;
+          if (st.sortKey === key) st.sortDir *= -1;
+          else { st.sortKey = key; st.sortDir = 1; }
+          st.page = 0;
+          renderTableView(el, payload);
+        };
+      });
+      // Pagination
+      el.querySelectorAll('.ax-page').forEach(btn => {
+        btn.onclick = () => {
+          st.page = Math.min(pageCount - 1, Math.max(0, st.page + Number(btn.dataset.dir)));
+          renderTableView(el, payload);
+        };
+      });
       if (!writable) return;
       const addBtn = el.querySelector('.ax-add-record');
       if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
+      // Édition inline cellule
+      el.querySelectorAll('td.ax-cell-edit').forEach(td => {
+        td.onclick = (e) => {
+          e.stopPropagation();
+          const tr = td.closest('tr');
+          const r = allRows[Number(tr.dataset.idx)];
+          const rid = r && (r.__rid || r.id);
+          const key = td.dataset.cellKey;
+          if (rid && key) startInlineEdit(td, uid, entity, String(rid), key, r[key]);
+        };
+      });
+      // Clic ligne → modale complète
       el.querySelectorAll('tbody tr[data-idx]').forEach(tr => {
         tr.onclick = () => {
-          const r = rows[Number(tr.dataset.idx)];
+          const r = allRows[Number(tr.dataset.idx)];
           const rid = r && (r.__rid || r.id);
           if (rid) openRecordModal({ uid, entity, mode: 'edit', recordId: String(rid), row: r });
         };
       });
+    }
+
+    async function startInlineEdit(td, uid, entity, recordId, key, currentValue) {
+      if (td.querySelector('input,select')) return;
+      // Charge le schéma pour connaître le type du champ
+      const schema = await ensureTableSchema(uid, entity);
+      const attr = schema && schema.attributes ? schema.attributes[key] : null;
+      if (schema && (schema.can_write === false || !attr)) return;
+      const original = td.innerHTML;
+      td.innerHTML = '';
+      let input;
+      if (attr && attr.allowed_values && attr.allowed_values.length) {
+        input = document.createElement('select');
+        input.className = 'w-full border border-blue-300 rounded px-1.5 py-0.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300';
+        input.innerHTML = '<option value="">—</option>' + attr.allowed_values.map(v =>
+          `<option value="${escapeHtml(String(v))}" ${String(currentValue ?? '') === String(v) ? 'selected' : ''}>${escapeHtml(String(v))}</option>`).join('');
+      } else {
+        input = document.createElement('input');
+        const isNum = attr && ['number', 'integer', 'float', 'decimal'].includes(attr.type);
+        const isDate = attr && attr.type === 'date';
+        input.type = isNum ? 'number' : (isDate ? 'date' : 'text');
+        if (isNum) input.step = 'any';
+        let v = currentValue ?? '';
+        if (isDate && typeof v === 'string' && v.length > 10) v = v.slice(0, 10);
+        input.value = v;
+        input.className = 'w-full border border-blue-300 rounded px-1.5 py-0.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-300';
+      }
+      td.appendChild(input);
+      input.focus();
+      if (input.select) input.select();
+      let done = false;
+      const commit = async (save) => {
+        if (done) return;
+        done = true;
+        const v = input.value;
+        if (!save || v === String(currentValue ?? '')) { td.innerHTML = original; return; }
+        td.style.opacity = '0.5';
+        const pq = axoraProjectQs();
+        try {
+          const resp = await fetch('/api/v1/records/' + encodeURIComponent(entity) + '/' + encodeURIComponent(recordId) + (pq ? '?' + pq : ''), {
+            method: 'PATCH', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entity, data: { [key]: v } }),
+          });
+          if (!resp.ok) {
+            const j = await resp.json().catch(() => ({}));
+            throw new Error(j.detail || ('Erreur ' + resp.status));
+          }
+          // Met à jour la ligne en mémoire puis re-rend
+          const entry = (window.__axoraDynViews || {})[uid];
+          if (entry && entry.payload.data && entry.payload.data.rows) {
+            const row = entry.payload.data.rows.find(r => String(r.__rid || r.id || '') === recordId);
+            if (row) {
+              const schemaAttr = schema && schema.attributes ? schema.attributes[key] : null;
+              const col = schemaAttr ? schemaAttr.column : key;
+              row[col] = v;
+              row[key] = v;
+            }
+          }
+          axoraRefreshView(uid);
+        } catch (e) {
+          td.innerHTML = original;
+          td.title = e.message || 'Erreur';
+          td.style.opacity = '1';
+        }
+      };
+      input.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); commit(true); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); commit(false); }
+        ev.stopPropagation();
+      });
+      input.addEventListener('blur', () => commit(true));
+      input.addEventListener('click', (ev) => ev.stopPropagation());
     }
 
     function gridCardFromRecord(rec, columns) {
