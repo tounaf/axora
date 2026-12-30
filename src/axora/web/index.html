@@ -1450,7 +1450,9 @@
 
     function recordFieldHtml(name, attr, record) {
       const col = attr.column || name;
-      let raw = record ? record[col] : '';
+      // Les lignes de vue sont indexées par nom d'attribut sémantique,
+      // GET /records/{id} par nom de colonne — on essaie les deux.
+      let raw = record ? (record[name] !== undefined ? record[name] : record[col]) : '';
       if (raw === null || raw === undefined) raw = '';
       if (attr.type === 'date' && typeof raw === 'string' && raw.length > 10) raw = raw.slice(0, 10);
       const label = escapeHtml(attr.label || name);
@@ -1507,10 +1509,11 @@
       // Pré-remplit aussi les champs texte avec les valeurs GET (record par colonnes)
       for (const [name, attr] of Object.entries(attrs)) {
         const col = attr.column || name;
-        if (record && record[col] !== undefined && record[col] !== null) {
+        const rawVal = record ? (record[name] !== undefined ? record[name] : record[col]) : undefined;
+        if (rawVal !== undefined && rawVal !== null) {
           const el = document.getElementById('rf_' + name);
           if (el && el.type !== 'checkbox' && el.tagName !== 'SELECT') {
-            let v = record[col];
+            let v = rawVal;
             if (attr.type === 'date' && typeof v === 'string' && v.length > 10) v = v.slice(0, 10);
             el.value = v;
           }
@@ -1552,7 +1555,12 @@
         if (!row) { row = {}; rows.push(row); }
         for (const [name, attr] of Object.entries(attrs)) {
           const col = attr.column || name;
-          if (record && record[name] !== undefined) row[col] = record[name];
+          // Les lignes de vue sont indexées par attribut sémantique ;
+          // on écrit aussi la colonne si elle existe déjà dans la ligne.
+          if (record && record[name] !== undefined) {
+            row[name] = record[name];
+            if (col !== name && col in row) row[col] = record[name];
+          }
         }
         if (record && record[idCol] !== undefined) { row[idCol] = record[idCol]; row.__rid = record[idCol]; }
         else if (rid) row.__rid = rid;
@@ -1566,7 +1574,10 @@
         if (!rec) { rec = {}; records.push(rec); }
         for (const [name, attr] of Object.entries(attrs)) {
           const col = attr.column || name;
-          if (record && record[name] !== undefined) rec[col] = record[name];
+          if (record && record[name] !== undefined) {
+            rec[name] = record[name];
+            if (col !== name && col in rec) rec[col] = record[name];
+          }
         }
         if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
         d.records = records;
