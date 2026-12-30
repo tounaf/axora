@@ -51,6 +51,10 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
                 if entity_def:
                     skip.add(entity_def.storage.id)
                     skip.add(f"{entity_def.storage.table}_id")
+                # Clés pointées (ex. 'employe.nom') = chemins techniques
+                # d'enrichissement pour tri/filtres — pas des colonnes.
+                if "." in key:
+                    continue
                 if key in skip:
                     continue
 
@@ -356,7 +360,7 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
             if not isinstance(rec, dict):
                 continue
             for k, v in rec.items():
-                if k not in seen:
+                if k not in seen and "." not in k:
                     seen.add(k)
                     merged[k] = v
         columns = []

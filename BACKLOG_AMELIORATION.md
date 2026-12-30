@@ -856,3 +856,11 @@ OCR sur les images, image principale explicite (vs convention
 - [x] Module Congé MadaTech : entité Conge (type_conge, dates,
       statut à allowed_values, motif, relation employe) + solde_conge
       sur Employe — labels FR, badges colorés, migration DB appliquée
+- [x] Vues : exclusion des clés pointées (`employe.nom`) des colonnes —
+      l'enrichissement relation écrivait à la fois `employe` et
+      `employe.nom` → colonne en double « Tovo Andria / Tovo Andria »
+      (les clés pointées restent dans les records pour tri/filtres)
+- [ ] Congés : `duree_jours` calculé automatiquement + workflow de
+      validation (En attente → Approuvé) + décrément `solde_conge`
+      — aujourd'hui l'agent choisit le statut et les durées ne sont
+      pas vérifiées (ex. « 2 semaines » = 12 joursCalendaires)
