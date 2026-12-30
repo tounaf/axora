@@ -680,14 +680,21 @@ manifest, conversations `axora_*` déjà scopés par projet), port
 
 ### Tâches (phases O0→O4)
 
-- [ ] O0 — Tables `organizations`/`projects`/`project_members` +
+- [x] O0 — Tables `organizations`/`projects`/`project_members` +
       migration compte→org implicite + `TenantManager.resolve(project)`
-- [ ] O1 — Rôles : viewer = runtime sans outils d'écriture (structurel),
-      guard 403 membership
+      *(commit a908d09 — migration live vérifiée sur :8018)*
+- [x] O1 — Rôles : viewer = runtime sans outils d'écriture (structurel),
+      guard 403 membership, endpoints `/org/members` (+ rôle projet,
+      retrait, invitation email inconnu)
 - [ ] O2 — Outils chat control-plane : `org_overview`, `project_manage`,
-      `member_manage` + invitations par email
+      `member_manage` + invitations par email (acceptation au login)
 - [ ] O3 — Frontend : sélecteur d'espaces sidebar + page org `/account`
 - [ ] O4 — Billing pool org + quotas
 
-**Questions ouvertes** : multi-org, crédits pool vs par user, rôles
-fins, suppression projet (archive vs drop), solo→multi-projets.
+**Décisions actées** : une org par compte ; crédits **poolés au niveau
+org** (modèle ChatGPT Team) ; rôles viewer/editor/admin par projet ;
+suppression projet = archive puis drop différé ; org personnelle
+solitaire migrée automatiquement quand le membre rejoint une équipe.
+
+**Reste** : acceptance des invitations (`org_invites`), suppression de
+projet (archive), sélection d'espace dans l'UI.
