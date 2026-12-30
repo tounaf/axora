@@ -572,6 +572,9 @@ injectées — chaque domaine extractible en service HTTP sans casser le reste).
       verify) — jamais d'appel PSP direct depuis billing.
 - [x] T12.14 — Impl FedaPay (Mobile Money MG) puis Stripe ;
       webhook → `credit_ledger(+N, reason=payment)`.
+      **Activation différée** : en attente environnements UAT/PREPROD/PROD —
+      guide complet `docs/axora_4.7-Gestion_Paiements_FedaPay_Stripe.md`
+      (clés sandbox/live, webhook, checklist go-live).
 
 #### Transverse
 
