@@ -700,3 +700,29 @@ solitaire migrée automatiquement quand le membre rejoint une équipe.
 
 **Reste** : acceptance des invitations (`org_invites`), suppression de
 projet (archive), sélection d'espace dans l'UI.
+
+---
+
+## AX-15 — Import de fichiers & pièces jointes (chat)
+
+**Étude** : `docs/axora_4.9-Import_Fichiers_Pieces_Jointes.md`
+
+**Vision** : l'utilisateur dépose un fichier dans le chat (CSV, Excel,
+PDF, Word, texte, image) et Axora l'exploite — comme ChatGPT/Gemini.
+Chaque fichier appartient à un **espace de travail** (isolation AX-14).
+
+**Architecture** : port `FileStore` (impl locale V1 → S3-compatible V2,
+pattern `ConversationStore`), table `axora_files` dans la base projet,
+extraction de texte async (pdf/docx/xlsx/csv), injection bornée dans le
+prompt + outil `read_file` paginé.
+
+### Tâches (phases F1→F4)
+
+- [ ] F1 — Port `FileStore` + impl locale + `axora_files` + endpoints
+      `/files` (upload/list/get/delete) + validation MIME/taille
+- [ ] F2 — Extraction texte async + injection prompt + `read_file` paginé
+- [ ] F3 — Pièces jointes UI chat (paperclip, preview) + quotas par plan
+- [ ] F4 — Impl S3 + antivirus + OCR/images + quotas stockage `/account`
+
+**Décisions à trancher** : taille max V1 (10 Mo ?), whitelist formats,
+viewer = lecture des fichiers ?, facturation stockage (incluse vs au Go).
