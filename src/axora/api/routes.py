@@ -726,7 +726,8 @@ async def link_file(file_id: str, payload: FileLinkRequest,
 
 
 @router.get("/files/{file_id}/download")
-async def download_file(file_id: str, http_request: Request, project_id: str | None = None):
+async def download_file(file_id: str, http_request: Request, project_id: str | None = None,
+                        inline: bool = False):
     runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     svc = _require_file_service(runtime)
     try:
@@ -736,10 +737,12 @@ async def download_file(file_id: str, http_request: Request, project_id: str | N
     if found is None:
         raise HTTPException(status_code=404, detail="Fichier introuvable.")
     meta, data = found
+    # inline=1 → affichage navigateur (vignettes photo) au lieu du téléchargement
+    disposition = "inline" if inline else "attachment"
     return Response(
         content=data,
         media_type=meta["mime"],
-        headers={"Content-Disposition": f'attachment; filename="{meta["filename"]}"'},
+        headers={"Content-Disposition": f'{disposition}; filename="{meta["filename"]}"'},
     )
 
 

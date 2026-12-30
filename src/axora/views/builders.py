@@ -35,7 +35,17 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
 
         columns: list[ColumnMetadata] = []
         if records:
-            keys = list(records[0].keys())
+            # Clés = union des ~10 premières lignes : `_photo_url` n'existe
+            # que sur les enregistrements illustrés — sans ça la colonne
+            # photo disparaîtrait dès que la 1ʳᵉ ligne n'a pas d'image.
+            keys: list[str] = []
+            seen_keys: set[str] = set()
+            for rec in records[:10]:
+                if isinstance(rec, dict):
+                    for k in rec.keys():
+                        if k not in seen_keys:
+                            seen_keys.add(k)
+                            keys.append(k)
             for key in keys:
                 skip = {"id"}
                 if entity_def:
@@ -328,9 +338,21 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
         if entity_def:
             skip_keys.add(entity_def.storage.id)
             skip_keys.add(f"{entity_def.storage.table}_id")
+        # Union des clés des ~10 premières lignes : `_photo_url` n'existe
+        # que sur les enregistrements illustrés — sinon la colonne image
+        # disparaît dès que la 1ʳᵉ carte n'a pas de photo.
+        seen: set[str] = set()
+        merged: dict[str, Any] = {}
+        for rec in records[:10]:
+            if not isinstance(rec, dict):
+                continue
+            for k, v in rec.items():
+                if k not in seen:
+                    seen.add(k)
+                    merged[k] = v
         columns = []
         title_used = False
-        for key, value in records[0].items():
+        for key, value in merged.items():
             if key in skip_keys:
                 continue
             key_lower = key.lower()

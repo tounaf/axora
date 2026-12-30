@@ -13,6 +13,7 @@ _TOOL_PROGRESS_MESSAGES = {
     "query_data": "Recherche dans les données en cours…",
     "create_record": "Création de l'enregistrement en cours…",
     "import_records": "Import en masse des enregistrements en cours…",
+    "attach_file": "Attachement du fichier en cours…",
     "update_record": "Mise à jour de l'enregistrement en cours…",
     "render_view": "Préparation de la visualisation en cours…",
 }
@@ -164,6 +165,14 @@ async def run_agent_loop(
             "of skipping them). Relationship fields accept BUSINESS codes "
             "(e.g. manager_id='EMP001') — they are resolved automatically; "
             "self-references within the same batch work in any row order."
+        )
+    if "attach_file" in tool_names:
+        system_instruction += (
+            "\n- To illustrate a record (profile photo, document, etc.), use "
+            "`attach_file` to link an uploaded image/file to it (entity + "
+            "record_id). The first image attached to a record is displayed "
+            "as its photo in table/grid views and in the record's attachment "
+            "section. Use `list_attachments` to see what is already linked."
         )
     if "list_attachments" in tool_names:
         system_instruction += (

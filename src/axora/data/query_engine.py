@@ -82,6 +82,7 @@ class QueryEngine:
         rows = result.fetchall()
 
         output = await self._serialize_rows(session, rows, entity_def, select_fields)
+        await self._inject_photo_urls(session, output, entity_def)
 
         logger.info(f"[QUERY ENGINE SUCCESS] Returning {len(output)} mapped records.")
         return output
@@ -190,6 +191,42 @@ class QueryEngine:
                 output.append(full_record)
         return output
 
+    async def _inject_photo_urls(
+        self, session: AsyncSession, records: list[dict[str, Any]],
+        entity_def: EntityDefinition,
+    ) -> None:
+        """Convention photo de profil : la première image/* liée à
+        l'enregistrement (axora_files.entity/record_id) devient
+        `_photo_url` — affichée en vignette par les vues. Une seule
+        requête groupée pour toute la page ; silencieux si axora_files
+        n'existe pas (legacy sans module fichiers)."""
+        if not records:
+            return
+        pk_key = entity_def.storage.id
+        pks = [str(r.get(pk_key)) for r in records if r.get(pk_key) is not None]
+        if not pks:
+            return
+        try:
+            from axora.files.models import axora_files_table
+            stmt = (
+                select(axora_files_table.c.record_id, axora_files_table.c.id)
+                .where(
+                    axora_files_table.c.record_id.in_(pks),
+                    axora_files_table.c.mime.like("image/%"),
+                )
+                .order_by(axora_files_table.c.created_at)
+            )
+            file_rows = (await session.execute(stmt)).all()
+        except Exception:
+            return
+        photo: dict[str, str] = {}
+        for record_id, file_id in file_rows:
+            photo.setdefault(str(record_id), str(file_id))
+        for rec in records:
+            fid = photo.get(str(rec.get(pk_key)))
+            if fid:
+                rec["_photo_url"] = f"/api/v1/files/{fid}/download?inline=1"
+
     async def query_page(
         self,
         session: AsyncSession,
@@ -236,6 +273,7 @@ class QueryEngine:
         stmt = stmt.limit(max(1, min(int(limit), 5000))).offset(max(0, int(offset)))
         rows = (await session.execute(stmt)).fetchall()
         output = await self._serialize_rows(session, rows, entity_def, select_fields, enrich=enrich)
+        await self._inject_photo_urls(session, output, entity_def)
         return {"rows": output, "total": int(total)}
 
     def _resolve_column(

@@ -920,6 +920,15 @@
     }
 
     // === AX-16 : pagination serveur + export (spec de requête persistée dans la vue) ===
+    // AX-17 : ajoute ?project_id= aux URLs internes (/api/…) pour que les
+    // vignettes photo soient servies depuis le bon espace en multi-projets.
+    function axoraAssetUrl(u) {
+      if (!u || typeof u !== 'string') return u;
+      const pq = axoraProjectQs();
+      if (!pq || !u.startsWith('/api/')) return u;
+      return u + (u.includes('?') ? '&' : '?') + pq;
+    }
+
     function viewQuerySpec(d) {
       const q = d && d.query;
       return (q && q.entity) ? q : null;
@@ -1083,6 +1092,10 @@
 
       const cell = (c, r) => {
         const val = r[c.key];
+        // AX-17 : photo de profil — vignette non éditable
+        if (c.key === '_photo_url') {
+          return `<td class="py-2 px-3"><span class="inline-block w-8 h-8 rounded-full overflow-hidden border border-slate-200 bg-slate-100 align-middle">${val ? `<img src="${escapeHtml(axoraAssetUrl(val))}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.innerHTML='—'"/>` : '—'}</span></td>`;
+        }
         const editable = writable && (r.__rid || r.id) && c.data_type !== 'badge' && c.data_type !== 'tags';
         const cls = editable ? 'ax-cell-edit cursor-text hover:bg-blue-50/60' : '';
         const dataAttrs = editable ? ` data-cell-key="${escapeHtml(c.key)}"` : '';
@@ -1357,7 +1370,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-3">
           ${cards.map((c, i) => `
             <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50 hover:shadow-sm transition ${writable && c.record_id ? 'cursor-pointer' : ''}" data-idx="${i}">
-              ${c.image ? `<img src="${escapeHtml(c.image)}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
+              ${c.image ? `<img src="${escapeHtml(axoraAssetUrl(c.image))}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
               <div class="p-3 space-y-1.5">
                 <div class="text-xs font-bold text-slate-900 leading-snug">${escapeHtml(c.title || '—')}</div>
                 ${c.subtitle ? `<div class="text-[11px] text-slate-500">${escapeHtml(c.subtitle)}</div>` : ''}
@@ -1659,13 +1672,19 @@
           list.innerHTML = '<div class="text-[10px] text-slate-400 italic">Aucune pièce jointe.</div>';
           return;
         }
-        list.innerHTML = files.map(f => `
+        const pq = axoraProjectQs();
+        list.innerHTML = files.map(f => {
+          const isImg = (f.mime || '').startsWith('image/');
+          const dl = `/api/v1/files/${encodeURIComponent(f.id)}/download?${isImg ? 'inline=1&' : ''}${pq || ''}`;
+          return `
           <div class="flex items-center gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-2 py-1">
+            ${isImg ? `<img src="${escapeHtml(dl)}" alt="" class="w-8 h-8 rounded object-cover bg-white border border-slate-200 shrink-0" loading="lazy" onerror="this.remove()"/>` : ''}
             <span class="flex-1 truncate" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</span>
             <span class="text-[9px] text-slate-400">${escapeHtml(f.extraction_status || '')}</span>
             <a href="/api/v1/files/${encodeURIComponent(f.id)}/download?${axoraProjectQs() ? axoraProjectQs() : ''}" class="text-blue-600 hover:underline text-[10px]">⤓</a>
             <button type="button" class="text-red-500 hover:text-red-700 text-[10px]" onclick="unlinkRecordFile('${escapeHtml(f.id)}')" title="Détacher">✕</button>
-          </div>`).join('');
+          </div>`;
+        }).join('');
       } catch (e) {
         list.innerHTML = `<div class="text-[10px] text-red-500">${escapeHtml(e.message || 'Erreur de chargement')}</div>`;
       }

@@ -236,9 +236,10 @@ class TenantManager:
                 default_manifest_path=manifest_path, schema_evolution_enabled=True,
             ))
         tool_registry.register(InstallationStatusTool())
-        from axora.files.tools import ListAttachmentsTool, ReadFileTool
+        from axora.files.tools import AttachFileTool, ListAttachmentsTool, ReadFileTool
         tool_registry.register(ReadFileTool(file_service))
         tool_registry.register(ListAttachmentsTool(file_service))
+        tool_registry.register(AttachFileTool(file_service))
 
         # AX-14 O2: control-plane tools (org/project/member management) —
         # SaaS mode only, caller identity via ContextVar at request time.

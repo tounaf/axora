@@ -151,12 +151,110 @@ class ListAttachmentsTool:
                     {
                         "file_id": f["id"],
                         "filename": f["filename"],
+                        "mime": f.get("mime"),
                         "size_bytes": f["size_bytes"],
                         "extraction_status": f["extraction_status"],
                         "entity": f.get("entity"),
                         "record_id": f.get("record_id"),
+                        "url": f"/api/v1/files/{f['id']}/download?inline=1",
                     }
                     for f in files
                 ],
             },
+        )
+
+
+class AttachFileTool:
+    """AX-17 — links an uploaded file to a business record (or detaches it).
+
+    This is what makes images 'belong' to a profile: once attached, the
+    record's photo convention (_photo_url) and the record modal pick it up.
+    """
+
+    def __init__(self, file_service: FileService) -> None:
+        self._files = file_service
+
+    @property
+    def name(self) -> str:
+        return "attach_file"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Attach an uploaded file (by file_id or filename) to a business "
+            "record — e.g. set a profile photo on an employee/contact. Pass "
+            "entity + record_id to link, or entity=null/record_id=null style "
+            "(omit both) to detach. Images attached to a record are shown as "
+            "its photo in views and in the record's attachments section."
+        )
+
+    @property
+    def parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string",
+                    "description": "File id or filename (e.g. 'avatar1.jpeg').",
+                },
+                "entity": {
+                    "type": "string",
+                    "description": "Entity name (e.g. 'Employe', 'Contact'). Omit with record_id to detach.",
+                },
+                "record_id": {
+                    "type": "string",
+                    "description": "Record id (UUID) to attach to. Omit with entity to detach.",
+                },
+            },
+            "required": ["file"],
+        }
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        ref = (arguments.get("file") or "").strip()
+        if not ref:
+            return ToolResult(status="error", error_code="MISSING_FILE",
+                              message="file requis (id ou nom).")
+
+        entity = (arguments.get("entity") or "").strip() or None
+        record_id = (arguments.get("record_id") or "").strip() or None
+        if bool(entity) != bool(record_id):
+            return ToolResult(status="error", error_code="INVALID_LINK",
+                              message="entity et record_id doivent être fournis ensemble (ou aucun pour détacher).")
+
+        # Résolution : id direct, sinon nom de fichier exact, sinon substring
+        meta = await self._files.get_meta(ref)
+        if meta is None:
+            candidates = [f for f in await self._files.list(200)
+                          if ref.lower() in (f["filename"] or "").lower()]
+            if len(candidates) == 1:
+                meta = await self._files.get_meta(candidates[0]["id"])
+            elif len(candidates) > 1:
+                return ToolResult(
+                    status="error", error_code="AMBIGUOUS_FILE",
+                    message="Plusieurs fichiers correspondent — précisez le nom exact ou l'id.",
+                    data={"matches": [{"file_id": c["id"], "filename": c["filename"]} for c in candidates[:10]]},
+                )
+        if meta is None:
+            return ToolResult(status="error", error_code="FILE_NOT_FOUND",
+                              message=f"Fichier « {ref} » introuvable dans cet espace.")
+
+        try:
+            updated = await self._files.set_link(meta["id"], entity, record_id)
+        except Exception as exc:
+            return ToolResult(status="error", error_code="LINK_FAILED", message=str(exc)[:300])
+
+        return ToolResult(
+            status="success",
+            data={
+                "file_id": updated["id"],
+                "filename": updated["filename"],
+                "mime": updated.get("mime"),
+                "entity": updated.get("entity"),
+                "record_id": updated.get("record_id"),
+                "url": f"/api/v1/files/{updated['id']}/download?inline=1",
+            },
+            message=(
+                f"« {updated['filename']} » "
+                + (f"attaché à {entity} ({record_id[:8]}…)." if entity else "détaché.")
+            ),
         )

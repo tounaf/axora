@@ -792,3 +792,42 @@ le chat. Le chat pour les intents complexes, le clic pour le répétitif.
 
 **Socle existant** : rows contiennent déjà l'ID ; MutationEngine valide
 les règles métier ; rôles projet déjà résolus.
+
+---
+
+## AX-17 — Photos de profil & images dans les vues
+
+**Problème** : un fichier image uploadé n'apparaissait pas dans le
+profil d'un collaborateur — il était stocké sans lien vers
+l'enregistrement (`entity`/`record_id` NULL), non servi en inline,
+et aucune convention « photo » n'existait.
+
+**Livré** :
+- [x] Convention `_photo_url` : la **première image** `image/*` liée
+      à un enregistrement (`axora_files.entity`/`record_id`) est
+      injectée dans chaque ligne par `QueryEngine` (execute_query +
+      query_page) — une seule requête groupée par page, silencieuse
+      si `axora_files` absente (legacy)
+- [x] Outil agent **`attach_file`** : lie un fichier (id ou nom)
+      à entity+record_id, ou détache — l'agent peut donc poser la
+      photo d'un profil en une phrase ; `list_attachments` expose
+      désormais `mime` + `url`
+- [x] `GET /files/{id}/download?inline=1` → `Content-Disposition:
+      inline` (affichage `<img>` navigateur) ; sans param = attachment
+- [x] Builders table/grid : union des clés des ~10 premières lignes
+      → la colonne `_photo_url` apparaît même si la 1ʳᵉ ligne n'a
+      pas d'image ; grille déduit role `image` (token `url`)
+- [x] Frontend : vignette ronde dans la cellule `_photo_url`
+      (non éditable), `axoraAssetUrl()` ajoute `project_id` aux URLs
+      `/api/` internes (multi-projets), miniatures `image/*` dans la
+      section pièces jointes de la modale
+- [x] Guideline agent : utiliser `attach_file` pour illustrer un
+      enregistrement (photo de profil, document)
+
+**Vérifié live** : `avatar1.jpeg` attaché à un employé MadaTech →
+`_photo_url` injecté → `download?inline=1` sert le JPEG (200,
+image/jpeg, 32 Ko).
+
+**Reste possible** : recadrage/redimensionnement à l'upload,
+OCR sur les images, image principale explicite (vs convention
+« première image »), upload direct de photo depuis la modale.
