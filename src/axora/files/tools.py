@@ -105,3 +105,58 @@ class ReadFileTool:
                 "content": page,
             },
         )
+
+
+class ListAttachmentsTool:
+    """AX-16 V3 — lists files in the workspace, optionally scoped to a
+    business record (entity + record_id) so the agent can discover
+    attachments linked to e.g. a Contact or a Project."""
+
+    def __init__(self, file_service: FileService) -> None:
+        self._files = file_service
+
+    @property
+    def name(self) -> str:
+        return "list_attachments"
+
+    @property
+    def description(self) -> str:
+        return (
+            "List uploaded files in this workspace. Optionally filter by "
+            "business record: pass entity (e.g. 'Contact') and record_id to "
+            "see only files attached to that record. Returns file ids, "
+            "filenames, sizes and extraction status — use read_file to read content."
+        )
+
+    @property
+    def parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "entity": {"type": "string", "description": "Entity name to scope attachments (optional)."},
+                "record_id": {"type": "string", "description": "Record id to scope attachments (optional)."},
+            },
+            "required": [],
+        }
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        entity = (arguments.get("entity") or "").strip() or None
+        record_id = (arguments.get("record_id") or "").strip() or None
+        files = await self._files.list(entity=entity, record_id=record_id, limit=100)
+        return ToolResult(
+            status="success",
+            data={
+                "count": len(files),
+                "files": [
+                    {
+                        "file_id": f["id"],
+                        "filename": f["filename"],
+                        "size_bytes": f["size_bytes"],
+                        "extraction_status": f["extraction_status"],
+                        "entity": f.get("entity"),
+                        "record_id": f.get("record_id"),
+                    }
+                    for f in files
+                ],
+            },
+        )

@@ -137,7 +137,8 @@ class FileService:
 
     async def upload(self, *, filename: str, mime: str | None, data: bytes,
                      uploaded_by: str | None, plan: str | None = None,
-                     conversation_id: str | None = None) -> dict[str, Any]:
+                     conversation_id: str | None = None,
+                     entity: str | None = None, record_id: str | None = None) -> dict[str, Any]:
         quota = quota_for_plan(plan)
         filename = (filename or "fichier").strip()[:255] or "fichier"
         ext = self._validate(filename, mime, data, quota)
@@ -165,6 +166,7 @@ class FileService:
                     size_bytes=len(data), storage_key=storage_key,
                     extraction_status="pending", uploaded_by=uploaded_by,
                     conversation_id=conversation_id,
+                    entity=entity, record_id=record_id,
                 )
             )
             await session.commit()
@@ -193,19 +195,35 @@ class FileService:
             "id": row.id, "filename": row.filename, "mime": row.mime,
             "size_bytes": row.size_bytes, "extraction_status": row.extraction_status,
             "uploaded_by": row.uploaded_by, "conversation_id": row.conversation_id,
+            "entity": getattr(row, "entity", None), "record_id": getattr(row, "record_id", None),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         }
 
-    async def list(self, limit: int = 100) -> list[dict[str, Any]]:
+    async def list(self, limit: int = 100, entity: str | None = None,
+                   record_id: str | None = None) -> list[dict[str, Any]]:
         async with self._session_factory() as session:
-            rows = (
-                await session.execute(
-                    select(axora_files_table)
-                    .order_by(axora_files_table.c.created_at.desc())
-                    .limit(limit)
-                )
-            ).all()
+            stmt = select(axora_files_table).order_by(axora_files_table.c.created_at.desc()).limit(limit)
+            if entity is not None:
+                stmt = stmt.where(axora_files_table.c.entity == entity)
+            if record_id is not None:
+                stmt = stmt.where(axora_files_table.c.record_id == record_id)
+            rows = (await session.execute(stmt)).all()
             return [self._row_to_meta(r) for r in rows]
+
+    async def set_link(self, file_id: str, entity: str | None, record_id: str | None) -> dict[str, Any]:
+        """Attache/détache un fichier existant à un enregistrement (None = détacher)."""
+        async with self._session_factory() as session:
+            res = await session.execute(
+                axora_files_table.update()
+                .where(axora_files_table.c.id == file_id)
+                .values(entity=entity, record_id=record_id)
+            )
+            await session.commit()
+            if res.rowcount == 0:
+                raise FileNotFound("Fichier introuvable.")
+        meta = await self.get_meta(file_id)
+        assert meta is not None
+        return meta
 
     async def get_meta(self, file_id: str) -> dict[str, Any] | None:
         async with self._session_factory() as session:

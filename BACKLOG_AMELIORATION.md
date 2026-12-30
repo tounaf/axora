@@ -753,9 +753,13 @@ le chat. Le chat pour les intents complexes, le clic pour le répétitif.
       édition/suppression/ajout sur vues table & grid
       *(implémenté — 279 tests verts, vérifié live : CRUD Contact,
       viewer → 403 + `can_write=false`)*
-- [ ] V2 — Édition inline cellule, tri clic en-tête, pagination serveur
-- [ ] V3 — Drag & drop (attribut position), pièces jointes liées aux
-      enregistrements
+- [x] V2 — Tri clic en-tête, édition inline cellule, pagination
+      *(client-side 25/page ; pagination serveur réelle à faire si >200 lignes)*
+- [x] V3 — Drag & drop (si attribut `position|ordre|rank` dans le
+      manifeste) + pièces jointes liées aux enregistrements
+      *(colonnes entity/record_id sur axora_files, POST /files?entity&
+      record_id, POST /files/{id}/link, GET /files?entity&record_id,
+      section PJ dans la modale, outil agent list_attachments)*
 - [ ] V4 — Soft-delete / audit trail des suppressions directes
       (actuellement hard delete, cohérent avec delete_record agent)
 

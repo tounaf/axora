@@ -665,9 +665,12 @@ async def upload_file(
     file: UploadFile = File(...),
     project_id: str | None = None,
     conversation_id: str | None = None,
+    entity: str | None = None,
+    record_id: str | None = None,
 ):
     """Upload an attachment into the resolved workspace (max size/plan quota)."""
     runtime, owner_id = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
     svc = _require_file_service(runtime)
     data = await file.read()
     try:
@@ -678,6 +681,8 @@ async def upload_file(
             uploaded_by=owner_id,
             plan=await _caller_plan(owner_id),
             conversation_id=conversation_id,
+            entity=entity,
+            record_id=record_id,
         )
     except FileTooLarge as e:
         raise HTTPException(status_code=413, detail=str(e))
@@ -689,11 +694,30 @@ async def upload_file(
 
 
 @router.get("/files")
-async def list_files(http_request: Request, project_id: str | None = None):
+async def list_files(http_request: Request, project_id: str | None = None,
+                     entity: str | None = None, record_id: str | None = None):
     runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
     svc = _require_file_service(runtime)
-    files = await svc.list()
+    files = await svc.list(entity=entity, record_id=record_id)
     return {"files": files, "storage_used_bytes": await svc.storage_used()}
+
+
+class FileLinkRequest(BaseModel):
+    entity: str | None = None
+    record_id: str | None = None
+
+
+@router.post("/files/{file_id}/link")
+async def link_file(file_id: str, payload: FileLinkRequest,
+                    http_request: Request, project_id: str | None = None):
+    """AX-16 V3 : attache/détache un fichier à un enregistrement (null = détacher)."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
+    svc = _require_file_service(runtime)
+    try:
+        return await svc.set_link(file_id, payload.entity, payload.record_id)
+    except FileNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.get("/files/{file_id}/download")
@@ -733,6 +757,7 @@ async def file_content(file_id: str, http_request: Request, project_id: str | No
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_file(file_id: str, http_request: Request, project_id: str | None = None):
     runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
     svc = _require_file_service(runtime)
     try:
         await svc.delete(file_id)

@@ -123,3 +123,45 @@ async def test_delete(file_db):
     await file_db.delete(meta["id"])
     assert await file_db.get_meta(meta["id"]) is None
     assert await file_db.get_bytes(meta["id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_record_link(file_db):
+    """AX-16 V3 : liaison fichier ↔ enregistrement."""
+    meta = await file_db.upload(
+        filename="contrat.pdf", mime="application/pdf",
+        data=b"%PDF-1.4 fake", uploaded_by=None, plan="standard",
+        entity="Contact", record_id="rec-123",
+    )
+    assert meta["entity"] == "Contact" and meta["record_id"] == "rec-123"
+
+    linked = await file_db.list(entity="Contact", record_id="rec-123")
+    assert len(linked) == 1 and linked[0]["id"] == meta["id"]
+    assert await file_db.list(entity="Contact", record_id="other") == []
+    assert [f["id"] for f in await file_db.list(record_id="rec-123")] == [meta["id"]]
+
+    # Détacher
+    updated = await file_db.set_link(meta["id"], None, None)
+    assert updated["entity"] is None and updated["record_id"] is None
+    assert await file_db.list(entity="Contact", record_id="rec-123") == []
+
+    # Re-attacher un fichier existant
+    await file_db.set_link(meta["id"], "Projet", "proj-9")
+    assert (await file_db.get_meta(meta["id"]))["record_id"] == "proj-9"
+
+
+@pytest.mark.asyncio
+async def test_list_attachments_tool(file_db):
+    from axora.files.tools import ListAttachmentsTool
+    tool = ListAttachmentsTool(file_db)
+    await file_db.upload(filename="a.txt", mime="text/plain", data=b"x",
+                         uploaded_by=None, plan="standard",
+                         entity="Contact", record_id="r1")
+    await file_db.upload(filename="b.txt", mime="text/plain", data=b"y",
+                         uploaded_by=None, plan="standard")
+    res = await tool.execute({"entity": "Contact", "record_id": "r1"})
+    assert res.status == "success"
+    assert res.data["count"] == 1
+    assert res.data["files"][0]["filename"] == "a.txt"
+    res_all = await tool.execute({})
+    assert res_all.data["count"] == 2

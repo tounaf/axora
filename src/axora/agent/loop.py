@@ -151,6 +151,12 @@ async def run_agent_loop(
             "attached file, use its content to answer; for large files prefer "
             "read_file pages over assuming the excerpt is complete."
         )
+    if "list_attachments" in tool_names:
+        system_instruction += (
+            "\n- Files can be attached to business records: use `list_attachments` "
+            "(optionally with entity + record_id) to discover them, then `read_file` "
+            "to consult their content."
+        )
 
     for iteration in range(1, limit + 1):
         prompt = context.build_prompt()

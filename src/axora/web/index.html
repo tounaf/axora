@@ -1009,6 +1009,16 @@
         </div>` : ''}
         ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur une ligne pour tout modifier · cliquer sur une cellule pour éditer · cliquer sur un titre pour trier.</div>' : ''}
       `;
+      // AX-16 V3 : drag & drop — détecte une fois si l'entité a un attribut position
+      if (writable && entity && allRows.length > 1 && !st.sortKey && !st.dragChecked) {
+        st.dragChecked = true;
+        ensureTableSchema(uid, entity).then(schema => {
+          const attrs = schema && schema.attributes ? schema.attributes : {};
+          const posKey = Object.keys(attrs).find(k => /position|ordre|rank/i.test(k));
+          if (posKey) { st.dragKey = posKey; renderTableView(el, payload); }
+        });
+      }
+      const dragEnabled = writable && !!st.dragKey && !st.sortKey && allRows.length > 1;
       // Tri
       el.querySelectorAll('th.ax-sort').forEach(th => {
         th.onclick = () => {
@@ -1048,6 +1058,60 @@
           if (rid) openRecordModal({ uid, entity, mode: 'edit', recordId: String(rid), row: r });
         };
       });
+      // AX-16 V3 : drag & drop réordonnancement (attribut position)
+      if (dragEnabled) {
+        let dragIdx = null;
+        el.querySelectorAll('tbody tr[data-idx]').forEach(tr => {
+          tr.draggable = true;
+          tr.classList.add('cursor-grab');
+          tr.title = (tr.title ? tr.title + ' · ' : '') + 'Glisser pour réordonner';
+          tr.addEventListener('dragstart', (e) => {
+            dragIdx = Number(tr.dataset.idx);
+            e.dataTransfer.effectAllowed = 'move';
+            tr.classList.add('opacity-40');
+          });
+          tr.addEventListener('dragend', () => { tr.classList.remove('opacity-40'); dragIdx = null; });
+          tr.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; tr.classList.add('bg-blue-50'); });
+          tr.addEventListener('dragleave', () => tr.classList.remove('bg-blue-50'));
+          tr.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            tr.classList.remove('bg-blue-50');
+            const targetIdx = Number(tr.dataset.idx);
+            if (dragIdx === null || dragIdx === targetIdx) return;
+            await reorderTableRows(uid, entity, allRows, dragIdx, targetIdx, st.dragKey);
+          });
+        });
+      }
+    }
+
+    async function patchRecordFields(entity, recordId, data) {
+      const pq = axoraProjectQs();
+      const resp = await fetch('/api/v1/records/' + encodeURIComponent(entity) + '/' + encodeURIComponent(recordId) + (pq ? '?' + pq : ''), {
+        method: 'PATCH', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entity, data }),
+      });
+      if (!resp.ok) {
+        const j = await resp.json().catch(() => ({}));
+        throw new Error(j.detail || ('Erreur ' + resp.status));
+      }
+      return resp.json().catch(() => null);
+    }
+
+    async function reorderTableRows(uid, entity, rows, fromIdx, toIdx, posKey) {
+      const moved = rows.splice(fromIdx, 1)[0];
+      rows.splice(toIdx, 0, moved);
+      const updates = [];
+      rows.forEach((r, i) => {
+        const rid = r && (r.__rid || r.id);
+        if (!rid) return;
+        if (String(r[posKey] ?? '') !== String(i)) {
+          r[posKey] = i;
+          updates.push(patchRecordFields(entity, String(rid), { [posKey]: i }).catch(() => null));
+        }
+      });
+      await Promise.all(updates);
+      axoraRefreshView(uid);
     }
 
     async function startInlineEdit(td, uid, entity, recordId, key, currentValue) {
@@ -1281,6 +1345,22 @@
       }
       body.innerHTML = keys.map(k => recordFieldHtml(k, attrs[k], record)).join('') +
         (!canWrite ? '<div class="text-[11px] text-amber-600 pt-1">Accès lecture seule sur cet espace.</div>' : '');
+      // AX-16 V3 : pièces jointes liées à l'enregistrement (mode édition, SaaS)
+      if (__recordModalCtx.mode === 'edit' && canWrite && authRequired) {
+        body.insertAdjacentHTML('beforeend', `
+          <div class="border-t border-slate-100 pt-3 mt-1">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-semibold text-slate-600">Pièces jointes</span>
+              <label class="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded-md cursor-pointer hover:bg-slate-200">
+                + Joindre
+                <input type="file" id="recordFileInput" class="hidden" multiple/>
+              </label>
+            </div>
+            <div id="recordFilesList" class="space-y-1"><div class="text-[10px] text-slate-400">Chargement…</div></div>
+          </div>`);
+        document.getElementById('recordFileInput').onchange = (e) => uploadRecordFiles(e.target.files);
+        loadRecordFiles();
+      }
       // Pré-remplit aussi les champs texte avec les valeurs GET (record par colonnes)
       for (const [name, attr] of Object.entries(attrs)) {
         const col = attr.column || name;
@@ -1424,6 +1504,78 @@
       } catch (e) {
         errBox.textContent = e.message || 'Erreur lors de la suppression';
         errBox.classList.remove('hidden');
+      }
+    }
+
+    // === AX-16 V3 : pièces jointes liées à l'enregistrement ===
+    function recordFilesQs() {
+      const ctx = __recordModalCtx;
+      const params = new URLSearchParams();
+      if (activeProjectId) params.set('project_id', activeProjectId);
+      params.set('entity', ctx.entity);
+      params.set('record_id', ctx.recordId);
+      return params.toString();
+    }
+
+    async function loadRecordFiles() {
+      const list = document.getElementById('recordFilesList');
+      if (!list || !__recordModalCtx) return;
+      try {
+        const resp = await fetch('/api/v1/files?' + recordFilesQs(), { credentials: 'same-origin' });
+        if (!resp.ok) throw new Error('Erreur ' + resp.status);
+        const data = await resp.json();
+        const files = data.files || [];
+        if (!files.length) {
+          list.innerHTML = '<div class="text-[10px] text-slate-400 italic">Aucune pièce jointe.</div>';
+          return;
+        }
+        list.innerHTML = files.map(f => `
+          <div class="flex items-center gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-2 py-1">
+            <span class="flex-1 truncate" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</span>
+            <span class="text-[9px] text-slate-400">${escapeHtml(f.extraction_status || '')}</span>
+            <a href="/api/v1/files/${encodeURIComponent(f.id)}/download?${axoraProjectQs() ? axoraProjectQs() : ''}" class="text-blue-600 hover:underline text-[10px]">⤓</a>
+            <button type="button" class="text-red-500 hover:text-red-700 text-[10px]" onclick="unlinkRecordFile('${escapeHtml(f.id)}')" title="Détacher">✕</button>
+          </div>`).join('');
+      } catch (e) {
+        list.innerHTML = `<div class="text-[10px] text-red-500">${escapeHtml(e.message || 'Erreur de chargement')}</div>`;
+      }
+    }
+
+    async function uploadRecordFiles(fileList) {
+      const ctx = __recordModalCtx;
+      const input = document.getElementById('recordFileInput');
+      if (!ctx || !fileList || !fileList.length) return;
+      for (const f of fileList) {
+        const fd = new FormData();
+        fd.append('file', f);
+        const qs = recordFilesQs();
+        try {
+          const resp = await fetch('/api/v1/files' + (qs ? '?' + qs : ''), { method: 'POST', body: fd, credentials: 'same-origin' });
+          if (!resp.ok) {
+            const j = await resp.json().catch(() => ({}));
+            throw new Error(j.detail || ('Erreur ' + resp.status));
+          }
+        } catch (e) {
+          alert('Upload « ' + f.name + ' » : ' + (e.message || 'erreur'));
+        }
+      }
+      if (input) input.value = '';
+      loadRecordFiles();
+    }
+
+    async function unlinkRecordFile(fileId) {
+      const ctx = __recordModalCtx;
+      if (!ctx) return;
+      try {
+        const resp = await fetch('/api/v1/files/' + encodeURIComponent(fileId) + '/link', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entity: null, record_id: null }),
+        });
+        if (!resp.ok) throw new Error('Erreur ' + resp.status);
+        loadRecordFiles();
+      } catch (e) {
+        alert(e.message || 'Erreur');
       }
     }
 
