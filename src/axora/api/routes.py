@@ -95,6 +95,8 @@ def _ensure_legacy() -> dict[str, Any]:
         "tool_registry": tool_registry,
         "agent_runtime": agent_runtime,
         "conversation_store": InMemoryConversationStore(),
+        "session_factory": AsyncSessionLocal,
+        "file_service": None,
     }
     logger.info("Axora bootstrap (legacy): ready.")
     return _legacy_runtime
@@ -736,6 +738,152 @@ async def delete_file(file_id: str, http_request: Request, project_id: str | Non
         await svc.delete(file_id)
     except FileNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# AX-16 — Vues interactives : CRUD direct sur les enregistrements
+# ---------------------------------------------------------------------------
+
+
+def _semantic_of(runtime: Any) -> Any:
+    return runtime.semantic_service if isinstance(runtime, TenantRuntime) else runtime["semantic_service"]
+
+
+def _session_factory_of(runtime: Any) -> Any:
+    return runtime.session_factory if isinstance(runtime, TenantRuntime) else runtime.get("session_factory")
+
+
+def _schema_of(runtime: Any) -> Any:
+    return getattr(runtime, "schema", None) if isinstance(runtime, TenantRuntime) else runtime.get("schema")
+
+
+def _can_write(runtime: Any) -> bool:
+    """Viewer projects are structurally read-only (AX-14)."""
+    if isinstance(runtime, TenantRuntime):
+        return runtime.project_role != "viewer"
+    return True  # legacy mono-tenant : pas de rôles
+
+
+def _entity_or_404(runtime: Any, entity: str) -> Any:
+    entity_def = _semantic_of(runtime).get_entity_details(entity)
+    if entity_def is None:
+        raise HTTPException(status_code=404, detail=f"Entité « {entity} » inconnue.")
+    return entity_def
+
+
+def _mutation_engine(runtime: Any) -> Any:
+    from axora.data.mutation_engine import MutationEngine
+    return MutationEngine(_semantic_of(runtime), _schema_of(runtime))
+
+
+@router.get("/records/schema")
+async def record_schema(http_request: Request, entity: str, project_id: str | None = None):
+    """Attribute metadata for dynamic edit forms."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    entity_def = _entity_or_404(runtime, entity)
+    return {
+        "entity": entity,
+        "label": entity_def.label,
+        "id_column": entity_def.storage.id,
+        "can_write": _can_write(runtime),
+        "attributes": {
+            name: {
+                "column": attr.column,
+                "type": attr.type,
+                "label": attr.label or name,
+                "required": name in getattr(entity_def, "required", []) or False,
+                "allowed_values": attr.allowed_values,
+            }
+            for name, attr in entity_def.attributes.items()
+        },
+    }
+
+
+@router.get("/records/{entity}/{record_id}")
+async def get_record(entity: str, record_id: str, http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    entity_def = _entity_or_404(runtime, entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Lecture directe indisponible dans ce mode.")
+    from axora.data.dynamic_models import get_dynamic_table
+    from sqlalchemy import select
+    table_obj = get_dynamic_table(entity_def.storage.table, _semantic_of(runtime), _schema_of(runtime))
+    pk_col = entity_def.storage.id
+    async with sf() as session:
+        row = (await session.execute(
+            select(table_obj).where(table_obj.c[pk_col] == record_id)
+        )).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Enregistrement introuvable.")
+    return dict(row._mapping)
+
+
+class RecordWriteRequest(BaseModel):
+    entity: str
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+def _write_guard(runtime: Any) -> None:
+    if not _can_write(runtime):
+        raise HTTPException(status_code=403, detail="Accès lecture seule sur cet espace.")
+
+
+@router.post("/records", status_code=status.HTTP_201_CREATED)
+async def create_record(payload: RecordWriteRequest, http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
+    _entity_or_404(runtime, payload.entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Écriture indisponible dans ce mode.")
+    engine = _mutation_engine(runtime)
+    try:
+        async with sf() as session:
+            async with session.begin():
+                record = await engine.create_record(session, payload.entity, payload.data)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return record
+
+
+@router.patch("/records/{entity}/{record_id}")
+async def update_record(entity: str, record_id: str, payload: RecordWriteRequest,
+                        http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
+    _entity_or_404(runtime, entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Écriture indisponible dans ce mode.")
+    engine = _mutation_engine(runtime)
+    try:
+        async with sf() as session:
+            async with session.begin():
+                record = await engine.update_record(session, entity, record_id, payload.data)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return record
+
+
+@router.delete("/records/{entity}/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_record(entity: str, record_id: str, http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    _write_guard(runtime)
+    _entity_or_404(runtime, entity)
+    sf = _session_factory_of(runtime)
+    if sf is None:
+        raise HTTPException(status_code=404, detail="Suppression indisponible dans ce mode.")
+    engine = _mutation_engine(runtime)
+    try:
+        async with sf() as session:
+            async with session.begin():
+                await engine.delete_record(session, entity, record_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

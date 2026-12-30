@@ -505,8 +505,13 @@
 
     // ---- AX-14 : espaces de travail (projets) ----
     let activeProjectId = null;
+    let activeProjectRole = null;
     let accountKey = 'legacy';
     let projectStorageKey = 'axora_project_legacy';
+
+    function canWriteRecords() {
+      return !authRequired || activeProjectRole !== 'viewer';
+    }
 
     function projectQuery() {
       return activeProjectId ? ('&project_id=' + encodeURIComponent(activeProjectId)) : '';
@@ -538,6 +543,8 @@
           }
         }
         sel.value = activeProjectId || '';
+        const sel_proj = projects.find(p => p.id === activeProjectId);
+        activeProjectRole = sel_proj ? sel_proj.role : null;
       } catch (_) {}
     }
 
@@ -778,39 +785,13 @@
             let viewHtml = '';
             const dynViewIds = [];
       if (viewData && viewData.view_type === 'table' && viewData.data) {
-        const cols = viewData.data.columns || [];
-        const rows = viewData.data.rows || [];
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'table', payload: viewData };
+        dynViewIds.push(uid);
         viewHtml = `
-          <div class="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs mt-3">
-            <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
-              <span>${escapeHtml(viewData.title || 'Tableau')}</span>
-              <span class="text-[11px] text-slate-500">${rows.length} ligne(s)</span>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr class="bg-slate-50/50 border-b border-slate-200 text-slate-700 font-semibold">
-                    ${cols.map(c => `<th class="py-2 px-3">${escapeHtml(c.label)}</th>`).join('')}
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100">
-                  ${rows.map(r => `
-                    <tr class="hover:bg-slate-50 transition">
-                      ${cols.map(c => {
-                        const val = r[c.key];
-                        if (c.data_type === 'badge' && val) {
-                          return `<td class="py-2 px-3"><span class="px-2 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-full">${escapeHtml(String(val))}</span></td>`;
-                        }
-                        if (c.data_type === 'tags' && Array.isArray(val)) {
-                          return `<td class="py-2 px-3">${val.map(t => `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] rounded mr-1">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
-                        }
-                        return `<td class="py-2 px-3">${escapeHtml(val != null ? String(val) : '-')}</td>`;
-                      }).join('')}
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
+          <div class="axora-view border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs mt-3" id="${uid}-wrap">
+            <div id="${uid}"></div>
           </div>
         `;
       } else if (viewData && viewData.view_type === 'chart' && viewData.data) {
@@ -841,29 +822,15 @@
           </div>
         `;
       } else if (viewData && viewData.view_type === 'grid' && viewData.data) {
-        const cards = viewData.data.cards || [];
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'grid', payload: viewData };
+        dynViewIds.push(uid);
         viewHtml = `
-          <div class="border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3 space-y-3">
-            <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
-              <span>${escapeHtml(viewData.title || 'Grille')}</span>
-              <span class="text-[11px] text-slate-400 font-normal">${cards.length} élément(s)</span>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-              ${cards.map(c => `
-                <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50 hover:shadow-sm transition">
-                  ${c.image ? `<img src="${escapeHtml(c.image)}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
-                  <div class="p-3 space-y-1.5">
-                    <div class="text-xs font-bold text-slate-900 leading-snug">${escapeHtml(c.title || '—')}</div>
-                    ${c.subtitle ? `<div class="text-[11px] text-slate-500">${escapeHtml(c.subtitle)}</div>` : ''}
-                    ${c.badges && c.badges.length ? `<div class="flex flex-wrap gap-1 pt-0.5">${c.badges.map(b => `<span class="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 rounded">${escapeHtml(b.label)} : ${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
-                    ${c.meta && c.meta.length ? `<div class="space-y-0.5 pt-1">${c.meta.slice(0,4).map(m => `<div class="text-[10px] text-slate-500"><span class="text-slate-400">${escapeHtml(m.label)} :</span> ${escapeHtml(m.value)}</div>`).join('')}</div>` : ''}
-                  </div>
-                </div>
-              `).join('')}
-            </div>
+          <div class="axora-view border border-slate-200 rounded-xl p-4 bg-white shadow-2xs mt-3" id="${uid}-wrap">
+            <div id="${uid}"></div>
           </div>
         `;
-
       } else if (viewData && viewData.view_type === 'metric_cards' && viewData.data) {
         const cards = viewData.data.cards || [];
         viewHtml = `
@@ -929,8 +896,374 @@
       try {
         if (entry.kind === 'chart') renderEChartsView(el, entry.payload);
         else if (entry.kind === 'diagram') renderMermaidView(el, entry.payload);
+        else if (entry.kind === 'table') renderTableView(el, entry.payload);
+        else if (entry.kind === 'grid') renderGridView(el, entry.payload);
       } catch (e) {
         el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Visualisation indisponible.</div>';
+      }
+    }
+
+    // === AX-16 : vues interactives — CRUD direct sur les enregistrements ===
+    function axoraProjectQs() {
+      return activeProjectId ? ('project_id=' + encodeURIComponent(activeProjectId)) : '';
+    }
+
+    function renderTableView(el, payload) {
+      const d = payload.data || {};
+      const cols = d.columns || [];
+      const rows = d.rows || [];
+      const entity = d.entity || null;
+      const writable = canWriteRecords() && !!entity;
+      const uid = el.id;
+      const cell = (c, r) => {
+        const val = r[c.key];
+        if (c.data_type === 'badge' && val) {
+          return `<td class="py-2 px-3"><span class="px-2 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-full">${escapeHtml(String(val))}</span></td>`;
+        }
+        if (c.data_type === 'tags' && Array.isArray(val)) {
+          return `<td class="py-2 px-3">${val.map(t => `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] rounded mr-1">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
+        }
+        return `<td class="py-2 px-3">${escapeHtml(val != null ? String(val) : '-')}</td>`;
+      };
+      el.innerHTML = `
+        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
+          <span>${escapeHtml(payload.title || 'Tableau')}</span>
+          <span class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-500 font-normal">${rows.length} ligne(s)</span>
+            ${writable ? `<button type="button" class="ax-add-record px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
+          </span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-50/50 border-b border-slate-200 text-slate-700 font-semibold">
+                ${cols.map(c => `<th class="py-2 px-3">${escapeHtml(c.label)}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${rows.map((r, i) => `
+                <tr class="hover:bg-slate-50 transition ${writable && (r.__rid || r.id) ? 'cursor-pointer' : ''}" data-idx="${i}">
+                  ${cols.map(c => cell(c, r)).join('')}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Cliquer sur une ligne pour modifier l\'enregistrement.</div>' : ''}
+      `;
+      if (!writable) return;
+      const addBtn = el.querySelector('.ax-add-record');
+      if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
+      el.querySelectorAll('tbody tr[data-idx]').forEach(tr => {
+        tr.onclick = () => {
+          const r = rows[Number(tr.dataset.idx)];
+          const rid = r && (r.__rid || r.id);
+          if (rid) openRecordModal({ uid, entity, mode: 'edit', recordId: String(rid), row: r });
+        };
+      });
+    }
+
+    function gridCardFromRecord(rec, columns) {
+      const card = { title: '', subtitle: '', badges: [], meta: [], image: null };
+      let badgeCount = 0;
+      for (const col of columns) {
+        const role = col.role || 'meta';
+        const val = rec[col.key];
+        const text = (val === null || val === undefined || typeof val === 'object') ? '' : String(val);
+        if (!text) continue;
+        if (role === 'title' && !card.title) card.title = text;
+        else if (role === 'subtitle' && !card.subtitle) card.subtitle = text;
+        else if (role === 'badge' && badgeCount < 4) { card.badges.push({ label: col.label || col.key, value: text }); badgeCount++; }
+        else if (role === 'image' && !card.image) card.image = text;
+        else if (role === 'meta') card.meta.push({ label: col.label || col.key, value: text });
+      }
+      if (!card.title) card.title = (card.meta[0] && card.meta[0].value) || 'Enregistrement';
+      return card;
+    }
+
+    function renderGridView(el, payload) {
+      const d = payload.data || {};
+      const entity = d.entity || null;
+      const writable = canWriteRecords() && !!entity;
+      const uid = el.id;
+      const idCol = d.id_column || 'id';
+      // Reconstruit les cards depuis les records brutes si disponibles (permet le re-rendu après CRUD)
+      let cards = d.cards || [];
+      if (Array.isArray(d.records) && Array.isArray(d.columns) && d.columns.length) {
+        cards = d.records.filter(r => r && typeof r === 'object').map(r => {
+          const c = gridCardFromRecord(r, d.columns);
+          c.record_id = r[idCol] || r.id || null;
+          c.record = r;
+          return c;
+        });
+      }
+      el.innerHTML = `
+        <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
+          <span>${escapeHtml(payload.title || 'Grille')}</span>
+          <span class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-400 font-normal">${cards.length} élément(s)</span>
+            ${writable ? `<button type="button" class="ax-add-record px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
+          </span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-3">
+          ${cards.map((c, i) => `
+            <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50 hover:shadow-sm transition ${writable && c.record_id ? 'cursor-pointer' : ''}" data-idx="${i}">
+              ${c.image ? `<img src="${escapeHtml(c.image)}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
+              <div class="p-3 space-y-1.5">
+                <div class="text-xs font-bold text-slate-900 leading-snug">${escapeHtml(c.title || '—')}</div>
+                ${c.subtitle ? `<div class="text-[11px] text-slate-500">${escapeHtml(c.subtitle)}</div>` : ''}
+                ${c.badges && c.badges.length ? `<div class="flex flex-wrap gap-1 pt-0.5">${c.badges.map(b => `<span class="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 rounded">${escapeHtml(b.label)} : ${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
+                ${c.meta && c.meta.length ? `<div class="space-y-0.5 pt-1">${c.meta.slice(0,4).map(m => `<div class="text-[10px] text-slate-500"><span class="text-slate-400">${escapeHtml(m.label)} :</span> ${escapeHtml(m.value)}</div>`).join('')}</div>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        ${writable ? '<div class="pt-2 text-[10px] text-slate-400">Cliquer sur une carte pour modifier l\'enregistrement.</div>' : ''}
+      `;
+      if (!writable) return;
+      const addBtn = el.querySelector('.ax-add-record');
+      if (addBtn) addBtn.onclick = (e) => { e.stopPropagation(); openRecordModal({ uid, entity, mode: 'create' }); };
+      el.querySelectorAll('[data-idx]').forEach(cardEl => {
+        cardEl.onclick = () => {
+          const c = cards[Number(cardEl.dataset.idx)];
+          if (c && c.record_id) {
+            openRecordModal({ uid, entity, mode: 'edit', recordId: String(c.record_id), record: c.record });
+          }
+        };
+      });
+    }
+
+    function axoraRefreshView(uid) {
+      const entry = (window.__axoraDynViews || {})[uid];
+      const el = document.getElementById(uid);
+      if (!entry || !el) return;
+      if (entry.kind === 'table') renderTableView(el, entry.payload);
+      else if (entry.kind === 'grid') renderGridView(el, entry.payload);
+    }
+
+    let __recordModalCtx = null;
+
+    function openRecordModal(ctx) {
+      __recordModalCtx = ctx;
+      const modal = document.getElementById('recordModal');
+      const body = document.getElementById('recordModalBody');
+      const errBox = document.getElementById('recordModalError');
+      document.getElementById('recordModalTitle').textContent = ctx.mode === 'create' ? 'Nouvel enregistrement' : 'Modifier l\'enregistrement';
+      document.getElementById('recordModalDelete').classList.toggle('hidden', ctx.mode !== 'edit');
+      document.getElementById('recordModalSave').classList.toggle('hidden', false);
+      errBox.classList.add('hidden');
+      body.innerHTML = '<div class="text-xs text-slate-400 p-4">Chargement…</div>';
+      modal.classList.remove('hidden');
+      (async () => {
+        try {
+          const pq = axoraProjectQs();
+          const sep = pq ? '&' : '?';
+          const sResp = await fetch('/api/v1/records/schema?entity=' + encodeURIComponent(ctx.entity) + sep + pq, { credentials: 'same-origin' });
+          if (!sResp.ok) {
+            const j = await sResp.json().catch(() => ({}));
+            throw new Error(j.detail || 'Schéma indisponible');
+          }
+          const schema = await sResp.json();
+          let record = ctx.record || ctx.row || null;
+          if (ctx.mode === 'edit' && ctx.recordId && !record) {
+            const rResp = await fetch('/api/v1/records/' + encodeURIComponent(ctx.entity) + '/' + encodeURIComponent(ctx.recordId) + (pq ? '?' + pq : ''), { credentials: 'same-origin' });
+            if (rResp.ok) record = await rResp.json();
+          }
+          buildRecordForm(schema, record || {});
+        } catch (e) {
+          body.innerHTML = `<div class="text-xs text-red-600 p-2">${escapeHtml(e.message || 'Erreur de chargement')}</div>`;
+        }
+      })();
+    }
+
+    function closeRecordModal() {
+      document.getElementById('recordModal').classList.add('hidden');
+      __recordModalCtx = null;
+    }
+
+    function recordFieldHtml(name, attr, record) {
+      const col = attr.column || name;
+      let raw = record ? record[col] : '';
+      if (raw === null || raw === undefined) raw = '';
+      if (attr.type === 'date' && typeof raw === 'string' && raw.length > 10) raw = raw.slice(0, 10);
+      const label = escapeHtml(attr.label || name);
+      const id = 'rf_' + name;
+      let input;
+      if (attr.allowed_values && attr.allowed_values.length) {
+        input = `<select id="${id}" data-field="${escapeHtml(name)}" class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-200">
+          <option value="">—</option>
+          ${attr.allowed_values.map(v => `<option value="${escapeHtml(String(v))}" ${String(raw) === String(v) ? 'selected' : ''}>${escapeHtml(String(v))}</option>`).join('')}
+        </select>`;
+      } else if (attr.type === 'number' || attr.type === 'integer' || attr.type === 'float' || attr.type === 'decimal') {
+        input = `<input id="${id}" data-field="${escapeHtml(name)}" type="number" step="any" value="${escapeHtml(String(raw))}" class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"/>`;
+      } else if (attr.type === 'date') {
+        input = `<input id="${id}" data-field="${escapeHtml(name)}" type="date" value="${escapeHtml(String(raw))}" class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"/>`;
+      } else if (attr.type === 'boolean') {
+        input = `<input id="${id}" data-field="${escapeHtml(name)}" type="checkbox" ${raw ? 'checked' : ''} class="w-4 h-4 accent-blue-600"/>`;
+      } else {
+        input = `<input id="${id}" data-field="${escapeHtml(name)}" type="text" value="${escapeHtml(String(raw))}" class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-200"/>`;
+      }
+      return `<label class="block"><span class="text-[11px] font-medium text-slate-500">${label}</span><div class="mt-0.5">${input}</div></label>`;
+    }
+
+    function buildRecordForm(schema, record) {
+      const body = document.getElementById('recordModalBody');
+      const attrs = schema.attributes || {};
+      const canWrite = schema.can_write !== false;
+      __recordModalCtx.schema = schema;
+      __recordModalCtx.canWrite = canWrite;
+      document.getElementById('recordModalSave').classList.toggle('hidden', !canWrite);
+      document.getElementById('recordModalDelete').classList.toggle('hidden', !canWrite || __recordModalCtx.mode !== 'edit');
+      const keys = Object.keys(attrs);
+      if (!keys.length) {
+        body.innerHTML = '<div class="text-xs text-slate-400 p-2">Aucun attribut modifiable pour cette entité.</div>';
+        return;
+      }
+      body.innerHTML = keys.map(k => recordFieldHtml(k, attrs[k], record)).join('') +
+        (!canWrite ? '<div class="text-[11px] text-amber-600 pt-1">Accès lecture seule sur cet espace.</div>' : '');
+      // Pré-remplit aussi les champs texte avec les valeurs GET (record par colonnes)
+      for (const [name, attr] of Object.entries(attrs)) {
+        const col = attr.column || name;
+        if (record && record[col] !== undefined && record[col] !== null) {
+          const el = document.getElementById('rf_' + name);
+          if (el && el.type !== 'checkbox' && el.tagName !== 'SELECT') {
+            let v = record[col];
+            if (attr.type === 'date' && typeof v === 'string' && v.length > 10) v = v.slice(0, 10);
+            el.value = v;
+          }
+        }
+      }
+    }
+
+    function collectRecordForm() {
+      const schema = __recordModalCtx && __recordModalCtx.schema;
+      const data = {};
+      if (!schema) return data;
+      for (const [name, attr] of Object.entries(schema.attributes || {})) {
+        const el = document.getElementById('rf_' + name);
+        if (!el) continue;
+        if (attr.type === 'boolean') { data[name] = el.checked; continue; }
+        const v = el.value;
+        if (v === '' || v === null || v === undefined) continue;
+        if ((attr.type === 'number' || attr.type === 'integer' || attr.type === 'float' || attr.type === 'decimal') && isFinite(Number(v))) {
+          data[name] = Number(v);
+        } else {
+          data[name] = v;
+        }
+      }
+      return data;
+    }
+
+    function applyRecordToView(ctx, record) {
+      const entry = (window.__axoraDynViews || {})[ctx.uid];
+      if (!entry) return;
+      const d = entry.payload.data || {};
+      const schema = ctx.schema || {};
+      const idCol = schema.id_column || d.id_column || 'id';
+      const attrs = schema.attributes || {};
+      if (entry.kind === 'table') {
+        const rows = d.rows || [];
+        const rid = record ? String(record[idCol] || record.id || '') : '';
+        let row = rows.find(r => String(r.__rid || r.id || '') === rid);
+        if (!row && ctx.mode === 'edit') row = rows.find(r => String(r.__rid || r.id || '') === String(ctx.recordId));
+        if (!row) { row = {}; rows.push(row); }
+        for (const [name, attr] of Object.entries(attrs)) {
+          const col = attr.column || name;
+          if (record && record[name] !== undefined) row[col] = record[name];
+        }
+        if (record && record[idCol] !== undefined) { row[idCol] = record[idCol]; row.__rid = record[idCol]; }
+        else if (rid) row.__rid = rid;
+        d.rows = rows;
+        d.total_count = rows.length;
+      } else if (entry.kind === 'grid') {
+        const records = d.records || [];
+        const rid = record ? String(record[idCol] || record.id || '') : '';
+        let rec = records.find(r => String(r[idCol] || r.id || '') === rid);
+        if (!rec && ctx.mode === 'edit') rec = records.find(r => String(r[idCol] || r.id || '') === String(ctx.recordId));
+        if (!rec) { rec = {}; records.push(rec); }
+        for (const [name, attr] of Object.entries(attrs)) {
+          const col = attr.column || name;
+          if (record && record[name] !== undefined) rec[col] = record[name];
+        }
+        if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
+        d.records = records;
+        d.total_count = records.length;
+      }
+      axoraRefreshView(ctx.uid);
+    }
+
+    function removeRecordFromView(ctx) {
+      const entry = (window.__axoraDynViews || {})[ctx.uid];
+      if (!entry) return;
+      const d = entry.payload.data || {};
+      const rid = String(ctx.recordId);
+      if (entry.kind === 'table') {
+        d.rows = (d.rows || []).filter(r => String(r.__rid || r.id || '') !== rid);
+        d.total_count = d.rows.length;
+      } else if (entry.kind === 'grid') {
+        const idCol = d.id_column || 'id';
+        d.records = (d.records || []).filter(r => String(r[idCol] || r.id || '') !== rid);
+        d.total_count = d.records.length;
+      }
+      axoraRefreshView(ctx.uid);
+    }
+
+    async function saveRecordModal() {
+      const ctx = __recordModalCtx;
+      if (!ctx || !ctx.canWrite) return;
+      const errBox = document.getElementById('recordModalError');
+      errBox.classList.add('hidden');
+      const data = collectRecordForm();
+      const pq = axoraProjectQs();
+      const sep = pq ? '&' : '?';
+      try {
+        let resp;
+        if (ctx.mode === 'create') {
+          resp = await fetch('/api/v1/records' + (pq ? '?' + pq : ''), {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entity: ctx.entity, data }),
+          });
+        } else {
+          resp = await fetch('/api/v1/records/' + encodeURIComponent(ctx.entity) + '/' + encodeURIComponent(ctx.recordId) + (pq ? '?' + pq : ''), {
+            method: 'PATCH', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entity: ctx.entity, data }),
+          });
+        }
+        if (!resp.ok) {
+          const j = await resp.json().catch(() => ({}));
+          throw new Error(j.detail || ('Erreur ' + resp.status));
+        }
+        const record = await resp.json().catch(() => null);
+        applyRecordToView(ctx, record || { ...data });
+        closeRecordModal();
+      } catch (e) {
+        errBox.textContent = e.message || 'Erreur lors de l\'enregistrement';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    async function deleteRecordModal() {
+      const ctx = __recordModalCtx;
+      if (!ctx || ctx.mode !== 'edit' || !ctx.canWrite) return;
+      if (!confirm('Supprimer définitivement cet enregistrement ?')) return;
+      const errBox = document.getElementById('recordModalError');
+      errBox.classList.add('hidden');
+      const pq = axoraProjectQs();
+      try {
+        const resp = await fetch('/api/v1/records/' + encodeURIComponent(ctx.entity) + '/' + encodeURIComponent(ctx.recordId) + (pq ? '?' + pq : ''), {
+          method: 'DELETE', credentials: 'same-origin',
+        });
+        if (!resp.ok && resp.status !== 204) {
+          const j = await resp.json().catch(() => ({}));
+          throw new Error(j.detail || ('Erreur ' + resp.status));
+        }
+        removeRecordFromView(ctx);
+        closeRecordModal();
+      } catch (e) {
+        errBox.textContent = e.message || 'Erreur lors de la suppression';
+        errBox.classList.remove('hidden');
       }
     }
 
@@ -1166,6 +1499,25 @@
           <button onclick="submitAuth('signup')" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:opacity-90 text-white text-sm font-semibold transition">Créer mon espace — 500 crédits offerts</button>
         </div>
         <p id="authError" class="hidden mt-4 text-sm text-red-600 text-center"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- AX-16 : modale d'édition directe d'enregistrement -->
+  <div id="recordModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col">
+      <div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="recordModalTitle" class="text-sm font-bold text-slate-900">Enregistrement</h3>
+        <button type="button" onclick="closeRecordModal()" class="text-slate-400 hover:text-slate-600 text-xl leading-none px-1">&times;</button>
+      </div>
+      <div id="recordModalBody" class="p-5 overflow-y-auto space-y-3 text-xs"></div>
+      <div id="recordModalError" class="hidden mx-5 mb-2 text-[11px] text-red-600"></div>
+      <div class="px-5 py-3 border-t border-slate-100 flex items-center">
+        <button type="button" id="recordModalDelete" onclick="deleteRecordModal()" class="hidden text-[11px] font-semibold text-red-600 hover:text-red-700">Supprimer</button>
+        <div class="flex gap-2 ml-auto">
+          <button type="button" onclick="closeRecordModal()" class="px-3 py-1.5 text-xs rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">Annuler</button>
+          <button type="button" id="recordModalSave" onclick="saveRecordModal()" class="px-3 py-1.5 text-xs rounded-lg bg-[#1a56db] text-white font-semibold hover:bg-blue-700">Enregistrer</button>
+        </div>
       </div>
     </div>
   </div>

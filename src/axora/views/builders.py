@@ -61,6 +61,16 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
                 columns.append(ColumnMetadata(key=key, label=column_label, data_type=data_type, sortable=True))
 
         display_name = self._entity_display_name(entity_def, entity if entity != "Données" else None)
+        # AX-16 : expose l'id d'enregistrement pour les vues interactives —
+        # copie des lignes pour ne pas muter l'observation partagée.
+        rid_key = entity_def.storage.id if entity_def else "id"
+        rows = []
+        for rec in records:
+            if not isinstance(rec, dict):
+                rows.append(rec)
+                continue
+            rid = rec.get(rid_key) or rec.get("id")
+            rows.append({**rec, "__rid": rid} if rid else dict(rec))
         return ViewPayload(
             view_type="table",
             title=title or f"Liste — {display_name}",
@@ -68,7 +78,7 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
             data={
                 "entity": entity,
                 "columns": [col.model_dump() for col in columns],
-                "rows": records,
+                "rows": rows,
                 "total_count": len(records),
             },
         )
@@ -370,6 +380,8 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
                 for c in columns if isinstance(c, dict) and c.get("key")
             ]
 
+        entity_def = self._semantic.get_entity_details(entity_name) if (self._semantic and entity_name) else None
+        rid_key = entity_def.storage.id if entity_def else "id"
         cards = []
         for rec in records:
             if not isinstance(rec, dict):
@@ -395,11 +407,22 @@ class DynamicGridViewBuilder(ViewBuilderInterface):
             if not card["title"]:
                 # First non-empty meta value as fallback title
                 card["title"] = next((m["value"] for m in card["meta"]), "Enregistrement")
+            # AX-16 : vues interactives — id + entité pour ouvrir l'édition.
+            card["record_id"] = rec.get(rid_key) or rec.get("id")
+            card["record"] = rec
             cards.append(card)
 
         return ViewPayload(
             view_type="grid",
             title=title,
             description=description or f"{len(cards)} élément(s)",
-            data={"cards": cards, "total_count": len(cards)},
+            data={
+                "cards": cards,
+                "total_count": len(cards),
+                "entity": entity_name,
+                # AX-16 : données brutes pour re-rendu interactif après CRUD
+                "records": records,
+                "columns": columns,
+                "id_column": (entity_def.storage.id if entity_def else "id"),
+            },
         )

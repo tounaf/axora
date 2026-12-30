@@ -1,7 +1,7 @@
 import datetime
 import uuid
 from typing import Any
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from axora.data.dynamic_models import DynamicSchema, get_dynamic_table
 from axora.semantic.models import EntityDefinition
@@ -86,6 +86,33 @@ class MutationEngine:
         await session.flush()
 
         return self._format_dict_output(merged_payload, entity_def)
+
+    async def delete_record(
+        self,
+        session: AsyncSession,
+        entity_name: str,
+        record_id: str | uuid.UUID,
+    ) -> dict[str, Any]:
+        """Hard delete — returns the deleted record's formatted output."""
+        entity_def = self._semantic_service.get_entity_details(entity_name)
+        if not entity_def:
+            raise ValueError(f"Unknown target entity or synonym: '{entity_name}'")
+
+        table_name = entity_def.storage.table
+        table_obj = get_dynamic_table(table_name, self._semantic_service, self._schema)
+        uid = uuid.UUID(str(record_id)) if isinstance(record_id, str) else record_id
+        pk_col = entity_def.storage.id
+
+        existing_res = await session.execute(
+            select(table_obj).where(table_obj.c[pk_col] == uid)
+        )
+        existing_row = existing_res.fetchone()
+        if not existing_row:
+            raise ValueError(f"Record with ID '{record_id}' not found in entity '{entity_name}'")
+
+        await session.execute(delete(table_obj).where(table_obj.c[pk_col] == uid))
+        await session.flush()
+        return self._format_dict_output(dict(existing_row._mapping), entity_def)
 
     def _map_and_convert_payload(self, entity_def: EntityDefinition, payload: dict[str, Any]) -> dict[str, Any]:
         """Dynamically converts semantic attribute keys to database column names and casts data types according to the manifest."""

@@ -735,3 +735,29 @@ legacy (:8015 — SaaS uniquement pour l'instant).
 formats pdf/docx/xlsx/csv/txt/md/json + images stockées, viewer =
 lecture (read_file disponible, pas d'upload restrictif V1), stockage
 **inclus dans les plans** avec quotas.
+
+---
+
+## AX-16 — Vues interactives (édition directe dans les vues)
+
+**Étude** : `docs/axora_5.0-Vues_Interactives_Edition_Directe.md`
+
+**Vision** : les vues générées (tableaux, grilles) deviennent vivantes —
+clic ligne → modifier/supprimer/ajouter un enregistrement sans quitter
+le chat. Le chat pour les intents complexes, le clic pour le répétitif.
+
+### Tâches (phases V1→V3)
+
+- [x] V1 — Endpoints `/records` (schema/get/create/patch/delete) +
+      `delete_record` dans MutationEngine + guard viewer + modal
+      édition/suppression/ajout sur vues table & grid
+      *(implémenté — 279 tests verts, vérifié live : CRUD Contact,
+      viewer → 403 + `can_write=false`)*
+- [ ] V2 — Édition inline cellule, tri clic en-tête, pagination serveur
+- [ ] V3 — Drag & drop (attribut position), pièces jointes liées aux
+      enregistrements
+- [ ] V4 — Soft-delete / audit trail des suppressions directes
+      (actuellement hard delete, cohérent avec delete_record agent)
+
+**Socle existant** : rows contiennent déjà l'ID ; MutationEngine valide
+les règles métier ; rôles projet déjà résolus.
