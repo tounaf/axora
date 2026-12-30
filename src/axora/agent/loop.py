@@ -159,9 +159,11 @@ async def run_agent_loop(
             "create_record for bulk data. Map each row using the SEMANTIC "
             "attribute names declared in the model (e.g. 'date_embauche', not "
             "the raw CSV column 'hire_date'). Pass unique_attribute (e.g. an "
-            "employee code) to make re-imports idempotent. Do NOT include "
-            "relationship/foreign-key fields (e.g. manager_id) in rows — "
-            "they need internal record UUIDs; link them afterwards."
+            "employee code) to make re-imports idempotent. Use "
+            "on_conflict='update' for upsert (refresh existing rows instead "
+            "of skipping them). Relationship fields accept BUSINESS codes "
+            "(e.g. manager_id='EMP001') — they are resolved automatically; "
+            "self-references within the same batch work in any row order."
         )
     if "list_attachments" in tool_names:
         system_instruction += (

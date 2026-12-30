@@ -32,6 +32,11 @@ YAML = textwrap.dedent("""
             date_embauche:
               column: hire_date
               type: date
+          relationships:
+            manager:
+              target: Employe
+              cardinality: many-to-one
+              column: manager_id
 """)
 
 
@@ -133,6 +138,71 @@ async def test_import_records_row_error_does_not_block_batch(import_db):
     assert result.data["created"] == 2
     assert result.data["error_count"] == 1
     assert result.data["errors"][0]["index"] == 1
+
+
+@pytest.mark.asyncio
+async def test_import_records_upsert_updates_duplicates(import_db):
+    sf, semantic = import_db
+    tool = ImportRecordsTool(semantic, sf)
+    await tool.execute({
+        "entity": "Employe",
+        "records": [{"id_employe": "E1", "nom": "Alice", "date_embauche": "2020-01-15"}],
+    })
+    result = await tool.execute({
+        "entity": "Employe",
+        "unique_attribute": "id_employe",
+        "on_conflict": "update",
+        "records": [{"id_employe": "E1", "nom": "Alice Martin", "date_embauche": "2020-01-15"}],
+    })
+    assert result.data["updated"] == 1
+    assert result.data["created"] == 0
+    async with sf() as s:
+        table = get_dynamic_table("employe", semantic)
+        rows = (await s.execute(select(table))).fetchall()
+        assert len(rows) == 1
+        assert rows[0].nom == "Alice Martin"
+
+
+@pytest.mark.asyncio
+async def test_import_records_resolves_business_fk(import_db):
+    """manager_id='E1' (code métier) est résolu en UUID après insert —
+    y compris pour les auto-références dans le même batch."""
+    sf, semantic = import_db
+    tool = ImportRecordsTool(semantic, sf)
+    result = await tool.execute({
+        "entity": "Employe",
+        "unique_attribute": "id_employe",
+        "records": [
+            # ordre volontairement inversé : le manager arrive après l'employé
+            {"id_employe": "E2", "nom": "Bob", "manager_id": "E1"},
+            {"id_employe": "E1", "nom": "Alice"},
+        ],
+    })
+    assert result.status == "success"
+    assert result.data["created"] == 2
+    assert result.data["fk_resolved"] == 1
+
+    async with sf() as s:
+        table = get_dynamic_table("employe", semantic)
+        rows = {r.employee_id: r for r in (await s.execute(select(table))).fetchall()}
+        assert rows["E2"].manager_id == rows["E1"].id
+
+
+@pytest.mark.asyncio
+async def test_import_records_fk_unresolvable_is_error(import_db):
+    sf, semantic = import_db
+    tool = ImportRecordsTool(semantic, sf)
+    result = await tool.execute({
+        "entity": "Employe",
+        "records": [
+            {"id_employe": "E1", "nom": "Alice"},
+            {"id_employe": "E2", "nom": "Bob", "manager_id": "INEXISTANT"},
+        ],
+    })
+    assert result.data["created"] == 2  # les lignes sont créées…
+    assert result.data["fk_resolved"] == 0
+    assert result.data["error_count"] == 1  # …mais le lien est rapporté
+    assert result.status == "error"
 
 
 @pytest.mark.asyncio
