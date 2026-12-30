@@ -839,14 +839,17 @@
               <span>${escapeHtml(viewData.title || 'Indicateurs Clés')}</span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              ${cards.map(c => `
-                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
-                  <div class="text-[11px] font-medium text-slate-500">${escapeHtml(c.label)}</div>
-                  <div class="text-xl font-bold text-slate-900">${escapeHtml(String(c.value))}</div>
-                  ${c.trend ? `<div class="text-[11px] font-semibold text-emerald-600">${escapeHtml(c.trend)}</div>` : ''}
-                  ${c.description ? `<div class="text-[10px] text-slate-400">${escapeHtml(c.description)}</div>` : ''}
-                </div>
-              `).join('')}
+              ${cards.map((c, i) => {
+                const tone = AXORA_TONES[AXORA_TONE_ORDER[i % AXORA_TONE_ORDER.length]];
+                return `
+                <div class="border rounded-xl p-3 space-y-1 relative overflow-hidden" style="border-color:${tone.bd};background:linear-gradient(135deg,${tone.bg} 0%,#ffffff 65%)">
+                  <span class="absolute left-0 top-0 bottom-0 w-1" style="background:${tone.fg}"></span>
+                  <div class="text-[11px] font-medium text-slate-500 pl-1">${escapeHtml(c.label)}</div>
+                  <div class="text-xl font-bold pl-1" style="color:${tone.fg}">${escapeHtml(String(c.value))}</div>
+                  ${c.trend ? `<div class="text-[11px] font-semibold text-emerald-600 pl-1">${escapeHtml(c.trend)}</div>` : ''}
+                  ${c.description ? `<div class="text-[10px] text-slate-400 pl-1">${escapeHtml(c.description)}</div>` : ''}
+                </div>`;
+              }).join('')}
             </div>
           </div>
         `;
@@ -927,6 +930,43 @@
       const pq = axoraProjectQs();
       if (!pq || !u.startsWith('/api/')) return u;
       return u + (u.includes('?') ? '&' : '?') + pq;
+    }
+
+    // === AX-17 : couleurs sémantiques pour les badges/statuts ===
+    // Tons pastel inline (pas de classes Tailwind dynamiques) — la même
+    // valeur garde toujours la même couleur (hash stable) dans toutes les vues.
+    const AXORA_TONES = {
+      green:  { bg: '#dcfce7', fg: '#166534', bd: '#86efac' },
+      red:    { bg: '#fee2e2', fg: '#991b1b', bd: '#fca5a5' },
+      amber:  { bg: '#fef3c7', fg: '#92400e', bd: '#fcd34d' },
+      blue:   { bg: '#dbeafe', fg: '#1e40af', bd: '#93c5fd' },
+      violet: { bg: '#ede9fe', fg: '#5b21b6', bd: '#c4b5fd' },
+      cyan:   { bg: '#cffafe', fg: '#155e75', bd: '#67e8f9' },
+      pink:   { bg: '#fce7f3', fg: '#9d174d', bd: '#f9a8d3' },
+      slate:  { bg: '#f1f5f9', fg: '#334155', bd: '#cbd5e1' },
+    };
+    const AXORA_TONE_ORDER = ['blue', 'green', 'amber', 'red', 'violet', 'cyan', 'pink', 'slate'];
+    const AXORA_TONE_RULES = [
+      ['green', /\b(actif|active|actifs|en cours|valid|complet|pay|ok|succ|nouveau|disponible|present|recu|livre|paye|approve|confirme|termine)\b/],
+      ['red', /\b(inactif|inactive|suspendu|arrete|bloqu|annul|rejet|echec|erreur|absent|retard|impay|expire|refuse|fail|error|delete|supprime)\b/],
+      ['amber', /\b(attente|brouillon|draft|pending|partiel|traitement|provisoire|test|review|revue|attente de)\b/],
+      ['cyan', /\b(homme|male|masculin)\b/],
+      ['pink', /\b(femme|female|feminin)\b/],
+    ];
+    function axoraToneFor(value) {
+      const s = String(value ?? '').toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      for (const [tone, re] of AXORA_TONE_RULES) {
+        if (re.test(s)) return tone;
+      }
+      // Hash stable → couleur déterministe par valeur
+      let h = 0;
+      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+      return AXORA_TONE_ORDER[h % AXORA_TONE_ORDER.length];
+    }
+    function axoraBadgeStyle(value) {
+      const t = AXORA_TONES[axoraToneFor(value)];
+      return `background:${t.bg};color:${t.fg};border:1px solid ${t.bd}`;
     }
 
     function viewQuerySpec(d) {
@@ -1100,17 +1140,23 @@
         const cls = editable ? 'ax-cell-edit cursor-text hover:bg-blue-50/60' : '';
         const dataAttrs = editable ? ` data-cell-key="${escapeHtml(c.key)}"` : '';
         if (c.data_type === 'badge' && val) {
-          return `<td class="py-2 px-3 ${cls}"${dataAttrs}><span class="px-2 py-0.5 text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-full">${escapeHtml(String(val))}</span></td>`;
+          return `<td class="py-2 px-3 ${cls}"${dataAttrs}><span class="px-2 py-0.5 text-[10px] font-semibold rounded-full whitespace-nowrap" style="${axoraBadgeStyle(val)}">${escapeHtml(String(val))}</span></td>`;
         }
         if (c.data_type === 'tags' && Array.isArray(val)) {
-          return `<td class="py-2 px-3 ${cls}"${dataAttrs}>${val.map(t => `<span class="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] rounded mr-1">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
+          return `<td class="py-2 px-3 ${cls}"${dataAttrs}>${val.map(t => `<span class="px-1.5 py-0.5 text-[10px] font-medium rounded mr-1" style="${axoraBadgeStyle(t)}">${escapeHtml(String(t))}</span>`).join('') || '<span class="text-slate-400 italic">Aucune</span>'}</td>`;
+        }
+        if (c.data_type === 'number' && val !== null && val !== undefined && val !== '') {
+          return `<td class="py-2 px-3 text-right tabular-nums ${cls}"${dataAttrs}>${escapeHtml(String(val))}</td>`;
+        }
+        if (c.data_type === 'date' && val) {
+          return `<td class="py-2 px-3 text-slate-600 ${cls}"${dataAttrs}>${escapeHtml(String(val))}</td>`;
         }
         return `<td class="py-2 px-3 ${cls}"${dataAttrs}>${escapeHtml(val != null ? String(val) : '-')}</td>`;
       };
       const sortArrow = (key) => st.sortKey === key ? (st.sortDir === 1 ? ' ↑' : ' ↓') : '';
       el.innerHTML = `
-        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
-          <span>${escapeHtml(payload.title || 'Tableau')}</span>
+        <div class="px-4 py-2.5 bg-gradient-to-r from-blue-50/80 via-slate-50 to-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
+          <span class="flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-blue-500 inline-block"></span>${escapeHtml(payload.title || 'Tableau')}</span>
           <span class="flex items-center gap-2">
             <span class="text-[11px] text-slate-500 font-normal">${totalRows} ligne(s)</span>
             <button type="button" class="ax-export-records px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" title="Exporter en CSV">⤓ Exporter</button>
@@ -1120,13 +1166,13 @@
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse text-xs">
             <thead>
-              <tr class="bg-slate-50/50 border-b border-slate-200 text-slate-700 font-semibold">
-                ${cols.map(c => `<th class="py-2 px-3 ${totalRows ? 'ax-sort cursor-pointer select-none hover:bg-slate-100' : ''}" data-sort-key="${escapeHtml(c.key)}">${escapeHtml(c.label)}${sortArrow(c.key)}</th>`).join('')}
+              <tr class="bg-slate-100 border-b-2 border-slate-200 text-slate-600 font-semibold">
+                ${cols.map(c => `<th class="py-2.5 px-3 uppercase tracking-wide text-[10px] ${totalRows ? 'ax-sort cursor-pointer select-none hover:bg-slate-200/70 hover:text-slate-900' : ''}" data-sort-key="${escapeHtml(c.key)}">${escapeHtml(c.label)}${sortArrow(c.key)}</th>`).join('')}
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
               ${pageRows.map((r, i) => `
-                <tr class="hover:bg-slate-50 transition ${writable && (r.__rid || r.id) ? 'cursor-pointer' : ''}" data-idx="${baseIdx.get(r)}">
+                <tr class="transition ${i % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'} hover:bg-blue-50/60 ${writable && (r.__rid || r.id) ? 'cursor-pointer' : ''}" data-idx="${baseIdx.get(r)}">
                   ${cols.map(c => cell(c, r)).join('')}
                 </tr>
               `).join('')}
@@ -1360,7 +1406,7 @@
       }
       el.innerHTML = `
         <div class="text-xs font-bold text-slate-900 border-b pb-2 flex items-center justify-between">
-          <span>${escapeHtml(payload.title || 'Grille')}</span>
+          <span class="flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-blue-500 inline-block"></span>${escapeHtml(payload.title || 'Grille')}</span>
           <span class="flex items-center gap-2">
             <span class="text-[11px] text-slate-400 font-normal">${cards.length} élément(s)</span>
             <button type="button" class="ax-export-records px-2 py-0.5 text-[10px] font-semibold border border-slate-300 text-slate-600 rounded-md hover:bg-slate-100" title="Exporter en CSV">⤓ Exporter</button>
@@ -1369,12 +1415,12 @@
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 pt-3">
           ${cards.map((c, i) => `
-            <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/50 hover:shadow-sm transition ${writable && c.record_id ? 'cursor-pointer' : ''}" data-idx="${i}">
+            <div class="border border-slate-200 rounded-xl overflow-hidden bg-white hover:shadow-md hover:border-blue-200 transition ${writable && c.record_id ? 'cursor-pointer' : ''}" data-idx="${i}">
               ${c.image ? `<img src="${escapeHtml(axoraAssetUrl(c.image))}" alt="" class="w-full h-28 object-cover bg-slate-100" onerror="this.remove()"/>` : ''}
               <div class="p-3 space-y-1.5">
                 <div class="text-xs font-bold text-slate-900 leading-snug">${escapeHtml(c.title || '—')}</div>
                 ${c.subtitle ? `<div class="text-[11px] text-slate-500">${escapeHtml(c.subtitle)}</div>` : ''}
-                ${c.badges && c.badges.length ? `<div class="flex flex-wrap gap-1 pt-0.5">${c.badges.map(b => `<span class="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100 rounded">${escapeHtml(b.label)} : ${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
+                ${c.badges && c.badges.length ? `<div class="flex flex-wrap gap-1 pt-0.5">${c.badges.map(b => `<span class="px-1.5 py-0.5 text-[10px] font-semibold rounded" style="${axoraBadgeStyle(b.value)}">${escapeHtml(b.label)} : ${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
                 ${c.meta && c.meta.length ? `<div class="space-y-0.5 pt-1">${c.meta.slice(0,4).map(m => `<div class="text-[10px] text-slate-500"><span class="text-slate-400">${escapeHtml(m.label)} :</span> ${escapeHtml(m.value)}</div>`).join('')}</div>` : ''}
               </div>
             </div>

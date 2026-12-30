@@ -58,19 +58,28 @@ class DynamicTableViewBuilder(ViewBuilderInterface):
 
                 # Determine data type dynamically
                 column_label = (
-                    (attr_def.label if attr_def else None)
+                    "Photo" if key == "_photo_url"
+                    else (attr_def.label if attr_def else None)
                     or _humanize(key)
                 )
                 if attr_def and attr_def.allowed_values:
                     data_type = "badge"
-                elif isinstance(records[0].get(key), list):
-                    data_type = "tags"
-                elif attr_def and attr_def.type == "date":
-                    data_type = "date"
-                elif isinstance(records[0].get(key), (int, float)):
-                    data_type = "number"
                 else:
-                    data_type = "string"
+                    # Échantillon = première valeur non nulle des ~10 lignes
+                    # (les clés viennent de l'union — records[0] peut manquer la clé)
+                    sample = next(
+                        (rec.get(key) for rec in records[:10]
+                         if isinstance(rec, dict) and rec.get(key) is not None),
+                        None,
+                    )
+                    if isinstance(sample, list):
+                        data_type = "tags"
+                    elif attr_def and attr_def.type == "date":
+                        data_type = "date"
+                    elif isinstance(sample, (int, float)) and not isinstance(sample, bool):
+                        data_type = "number"
+                    else:
+                        data_type = "string"
 
                 columns.append(ColumnMetadata(key=key, label=column_label, data_type=data_type, sortable=True))
 

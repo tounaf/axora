@@ -838,3 +838,10 @@ OCR sur les images, image principale explicite (vs convention
 - [x] Fix pré-remplissage modale : lookup `record[attribut]` puis
       `record[colonne]` (les lignes de vue sont sémantiques, GET /records
       renvoie les colonnes) + applyRecordToView écrit la clé sémantique
+- [x] Couleurs sémantiques dans les vues : tons pastel inline pour les
+      badges/statuts (vert=actif/validé, rouge=inactif/bloqué, ambre=
+      attente/brouillon, cyan/homme, rose/femme) + hash stable → même
+      valeur = même couleur partout ; nombres alignés droite
+      (tabular-nums), dates subtiles, rayures de lignes, en-têtes
+      uppercase, cartes KPI dégradées colorées, accent dans les titres
+      de vues table/grid
