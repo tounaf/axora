@@ -662,3 +662,32 @@ graphiques.
   + filtres malformés (`72373ea`), prompt render_view (commit à venir).
 - Donnée POS dégénérée constatée : 30000 lignes `sales_order_items`
   pointent toutes `product_id=47` → "top 5" = 1 produit légitime.
+
+---
+
+## AX-14 — Espaces organisationnels (multi-utilisateurs, multi-projets via chat)
+
+**Étude** : `docs/axora_4.8-Espaces_Organisationnels_Multi_Projets.md`
+
+**Vision** : organisations avec plusieurs utilisateurs et plusieurs
+projets (CRM, ERP…) — chaque projet = une base isolée, chaque membre =
+un accès assigné par rôle (viewer/editor/admin). **Tout via le chat** :
+« crée un espace CRM », « ajoute Marie en lectrice sur l'ERP ».
+
+**Socle existant réutilisé** : isolation par base tenant (engine,
+manifest, conversations `axora_*` déjà scopés par projet), port
+`CreditGate`, runtime par clé → généralisé `account → project`.
+
+### Tâches (phases O0→O4)
+
+- [ ] O0 — Tables `organizations`/`projects`/`project_members` +
+      migration compte→org implicite + `TenantManager.resolve(project)`
+- [ ] O1 — Rôles : viewer = runtime sans outils d'écriture (structurel),
+      guard 403 membership
+- [ ] O2 — Outils chat control-plane : `org_overview`, `project_manage`,
+      `member_manage` + invitations par email
+- [ ] O3 — Frontend : sélecteur d'espaces sidebar + page org `/account`
+- [ ] O4 — Billing pool org + quotas
+
+**Questions ouvertes** : multi-org, crédits pool vs par user, rôles
+fins, suppression projet (archive vs drop), solo→multi-projets.
