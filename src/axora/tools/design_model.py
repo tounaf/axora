@@ -34,6 +34,11 @@ _CARDINALITIES = {"one-to-one", "one-to-many", "many-to-one", "many-to-many"}
 class DesignModelTool:
     """Validates a candidate semantic manifest and optionally saves it."""
 
+    def __init__(self, workspace_dir: Path | None = None) -> None:
+        # Relative save_path resolves inside the tenant workspace so
+        # manifests never leak across accounts or pollute the repo root.
+        self._workspace_dir = workspace_dir
+
     @property
     def name(self) -> str:
         return "design_model"
@@ -160,6 +165,8 @@ class DesignModelTool:
         if save_path:
             try:
                 target = Path(save_path).expanduser()
+                if not target.is_absolute() and self._workspace_dir is not None:
+                    target = self._workspace_dir / target
                 target.parent.mkdir(parents=True, exist_ok=True)
                 payload = {"model": model.model_dump(mode="json")}
                 target.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),

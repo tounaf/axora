@@ -149,9 +149,18 @@ class TenantManager:
         tool_registry.register(CreateRecordTool(semantic_service, session_factory, schema=schema))
         tool_registry.register(UpdateRecordTool(semantic_service, session_factory, schema=schema))
         tool_registry.register(RenderViewTool(view_registry, observation_store))
-        tool_registry.register(DesignModelTool())
-        tool_registry.register(EvolveSchemaTool(semantic_service, db_engine=engine, schema=schema))
-        tool_registry.register(InstallDomainTool(semantic_service, session_factory, db_engine=engine, schema=schema))
+        tenant_root = self.tenant_dir(account.id)
+        tool_registry.register(DesignModelTool(workspace_dir=tenant_root))
+        tool_registry.register(EvolveSchemaTool(
+            semantic_service, db_engine=engine, schema=schema,
+            workspace_dir=tenant_root, default_manifest_path=manifest_path,
+            schema_evolution_enabled=True,
+        ))
+        tool_registry.register(InstallDomainTool(
+            semantic_service, session_factory, db_engine=engine, schema=schema,
+            workspace_dir=tenant_root, canonical_manifest_path=manifest_path,
+            default_manifest_path=manifest_path, schema_evolution_enabled=True,
+        ))
         tool_registry.register(InstallationStatusTool())
 
         agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())

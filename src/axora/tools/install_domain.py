@@ -25,11 +25,18 @@ class InstallDomainTool:
 
     def __init__(self, semantic_service: SemanticModelService | None = None,
                  session_factory: Any = None, db_engine: Any = None,
-                 schema: Any = None) -> None:
+                 schema: Any = None, workspace_dir: Path | None = None,
+                 canonical_manifest_path: Path | None = None,
+                 default_manifest_path: Path | None = None,
+                 schema_evolution_enabled: bool | None = None) -> None:
         self._semantic_service = semantic_service
         self._session_factory = session_factory
         self._db_engine = db_engine
         self._schema = schema
+        self._workspace_dir = workspace_dir
+        self._canonical_manifest_path = canonical_manifest_path
+        self._default_manifest_path = default_manifest_path
+        self._evolution_enabled = schema_evolution_enabled
 
     @property
     def name(self) -> str:
@@ -78,7 +85,12 @@ class InstallDomainTool:
         }
 
     async def execute(self, arguments: dict[str, Any]) -> ToolResult:
-        if not settings.SCHEMA_EVOLUTION_ENABLED:
+        evolution_enabled = (
+            self._evolution_enabled
+            if self._evolution_enabled is not None
+            else settings.SCHEMA_EVOLUTION_ENABLED
+        )
+        if not evolution_enabled:
             return ToolResult(
                 status="error",
                 error_code="INSTALL_DOMAIN_DISABLED",
@@ -99,12 +111,34 @@ class InstallDomainTool:
                 ),
             )
 
+        default_manifest = (
+            self._default_manifest_path or settings.SEMANTIC_MODEL_PATH
+        )
         manifest_path = Path(
-            arguments.get("manifest_path") or settings.SEMANTIC_MODEL_PATH
+            arguments.get("manifest_path") or default_manifest
         ).expanduser()
+        if not manifest_path.is_absolute() and self._workspace_dir is not None:
+            manifest_path = self._workspace_dir / manifest_path
         if not manifest_path.is_file():
             return ToolResult(status="error", error_code="MANIFEST_NOT_FOUND",
                               message=f"Manifeste introuvable : {manifest_path}")
+
+        # Persist the installed model as the tenant's canonical manifest so
+        # the domain survives restarts (account.manifest_path stays valid).
+        active_manifest = manifest_path
+        if (
+            self._canonical_manifest_path is not None
+            and manifest_path != self._canonical_manifest_path
+        ):
+            try:
+                self._canonical_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                self._canonical_manifest_path.write_text(
+                    manifest_path.read_text(encoding="utf-8"), encoding="utf-8"
+                )
+                active_manifest = self._canonical_manifest_path
+            except OSError as exc:
+                return ToolResult(status="error", error_code="SAVE_FAILED",
+                                  message=f"Impossible d'enregistrer le manifeste actif : {exc}")
 
         try:
             new_service = SemanticModelService.from_yaml(manifest_path)
@@ -150,7 +184,7 @@ class InstallDomainTool:
         reloaded = False
         if self._semantic_service is not None:
             try:
-                self._semantic_service.reload(manifest_path)
+                self._semantic_service.reload(active_manifest)
                 if self._schema is not None:
                     self._schema.build(self._semantic_service)
                 else:

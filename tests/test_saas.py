@@ -170,3 +170,85 @@ async def test_tenant_runtime_isolation(tmp_path):
 
     await rt_a.dispose()
     await rt_b.dispose()
+
+
+MANIFEST_BOOTSTRAP = """model:
+  name: bootstrap_onboarding
+  version: "0.0"
+  description: Vide — onboarding en cours
+  entities: {}
+"""
+
+MANIFEST_CANDIDATE = """model:
+  name: gestion_projets
+  version: "1.0"
+  description: Gestion de projets
+  entities:
+    Projet:
+      description: Un projet
+      storage: {table: projet, id: id}
+      attributes:
+        nom: {column: nom, type: string, description: Nom du projet}
+        echeance: {column: echeance, type: date, description: Date d'echeance}
+"""
+
+
+@pytest.mark.asyncio
+async def test_install_domain_tenant_workspace(tmp_path):
+    """install_domain en contexte tenant : chemin relatif → workspace,
+    manifeste copié vers le canonique, évolution activée."""
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from axora.data.dynamic_models import DynamicSchema
+    from axora.semantic.service import SemanticModelService
+    from axora.tools.install_domain import InstallDomainTool
+
+    tdir = tmp_path / "tenant-ws"
+    tdir.mkdir()
+    canonical = tdir / "manifest.yaml"
+    canonical.write_text(MANIFEST_BOOTSTRAP, encoding="utf-8")
+    (tdir / "candidate.yaml").write_text(MANIFEST_CANDIDATE, encoding="utf-8")
+
+    service = SemanticModelService.from_yaml(canonical)
+    schema = DynamicSchema()
+    schema.build(service)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tdir}/tenant.db", future=True)
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    tool = InstallDomainTool(
+        service, session_factory, db_engine=engine, schema=schema,
+        workspace_dir=tdir, canonical_manifest_path=canonical,
+        default_manifest_path=canonical, schema_evolution_enabled=True,
+    )
+    out = await tool.execute({"manifest_path": "candidate.yaml", "confirmed": True})
+
+    assert out.status == "success", out.message
+    assert out.data["tables_created"] >= 1
+    # manifeste copié vers le canonique → survit au restart
+    assert "gestion_projets" in canonical.read_text(encoding="utf-8")
+    assert service.model_name == "gestion_projets"
+    assert "projet" in schema.tables
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_design_model_relative_save_path_uses_workspace(tmp_path):
+    """save_path relatif → résolu dans le workspace tenant, pas le cwd."""
+    import os
+
+    from axora.tools.design_model import DesignModelTool
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tool = DesignModelTool(workspace_dir=ws)
+    manifest = {
+        "name": "m", "version": "1.0", "description": "d",
+        "entities": {"E": {"description": "e",
+                           "storage": {"table": "e", "id": "id", "id_type": "uuid"},
+                           "attributes": {"a": {"column": "a", "type": "string"}}}},
+    }
+    out = await tool.execute({"manifest": manifest, "save_path": "modele.yaml", "confirmed": True})
+    assert out.status == "success"
+    assert (ws / "modele.yaml").is_file()
+    assert not os.path.exists("modele.yaml")

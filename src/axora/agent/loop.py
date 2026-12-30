@@ -108,6 +108,8 @@ async def run_agent_loop(
         "only save it (save_path) after explicit user confirmation. Once saved and confirmed, "
         "activate it yourself with `install_domain` (passing the saved manifest path) — never "
         "ask the user to run any install command; the environment is provisioned autonomously. "
+        "Call `install_domain` with seed=false (or omit it): demo records pollute a real "
+        "client's workspace — only seed when the user explicitly asks for a demonstration. "
         "Never expose YAML, tables or column names to the user.\n"
         "- Demo-seed records have generic placeholder names (e.g. 'X nom 1'). Never treat them "
         "as the user's real data: when the user mentions a category, project, person or item "

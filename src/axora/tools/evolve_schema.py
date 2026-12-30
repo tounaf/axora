@@ -40,10 +40,16 @@ class EvolveSchemaTool:
     """Applies an additive delta to the semantic manifest and the DB schema."""
 
     def __init__(self, semantic_service: SemanticModelService | None = None,
-                 db_engine: Any = None, schema: Any = None) -> None:
+                 db_engine: Any = None, schema: Any = None,
+                 workspace_dir: Path | None = None,
+                 default_manifest_path: Path | None = None,
+                 schema_evolution_enabled: bool | None = None) -> None:
         self._semantic_service = semantic_service
         self._db_engine = db_engine
         self._schema = schema
+        self._workspace_dir = workspace_dir
+        self._default_manifest_path = default_manifest_path
+        self._evolution_enabled = schema_evolution_enabled
 
     @property
     def name(self) -> str:
@@ -92,7 +98,12 @@ class EvolveSchemaTool:
         }
 
     async def execute(self, arguments: dict[str, Any]) -> ToolResult:
-        if not settings.SCHEMA_EVOLUTION_ENABLED:
+        evolution_enabled = (
+            self._evolution_enabled
+            if self._evolution_enabled is not None
+            else settings.SCHEMA_EVOLUTION_ENABLED
+        )
+        if not evolution_enabled:
             return ToolResult(
                 status="error",
                 error_code="SCHEMA_EVOLUTION_DISABLED",
@@ -118,9 +129,14 @@ class EvolveSchemaTool:
             return ToolResult(status="error", error_code="EMPTY_CHANGES",
                               message="'changes' must be a non-empty dict of additions.")
 
+        default_manifest = (
+            self._default_manifest_path or settings.SEMANTIC_MODEL_PATH
+        )
         manifest_path = Path(
-            arguments.get("manifest_path") or settings.SEMANTIC_MODEL_PATH
+            arguments.get("manifest_path") or default_manifest
         ).expanduser()
+        if not manifest_path.is_absolute() and self._workspace_dir is not None:
+            manifest_path = self._workspace_dir / manifest_path
         if not manifest_path.is_file():
             return ToolResult(status="error", error_code="MANIFEST_NOT_FOUND",
                               message=f"Manifest introuvable : {manifest_path}")
