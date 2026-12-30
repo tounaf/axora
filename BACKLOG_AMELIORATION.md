@@ -864,3 +864,29 @@ OCR sur les images, image principale explicite (vs convention
       validation (En attente → Approuvé) + décrément `solde_conge`
       — aujourd'hui l'agent choisit le statut et les durées ne sont
       pas vérifiées (ex. « 2 semaines » = 12 joursCalendaires)
+
+---
+
+## AX-18 — Audit « zéro domaine codé en dur »
+
+**Constat** : le code métier (entités, attributs, seeds) vit dans les
+manifestes YAML par projet — pas dans le code. Restes de domaine
+trouvés et traités :
+
+- [x] Sidebar frontend : alertes en dur « gestion_paroissiale /
+      Paroisse, Membre… » et liste d'outils obsolète → remplacées par
+      fetch dynamique `/model/overview` + `/tools`
+- [x] Descriptions d'outils (discover/create/query/update) :
+      exemples « Membre/Paroisse/église » → exemples neutres
+      (Employe/Client/manager.nom) — le LLM n'est plus biaisé vers
+      le domaine paroissial
+- [ ] MockLLMAdapter : fallback dégradé codé en dur sur le domaine
+      paroissial (Membre/Paroisse/attributs) — acceptable pour la
+      démo offline (badge « Mode dégradé » affiché) mais à rendre
+      agnostique si le mode dégradé doit servir tous les projets
+- [ ] `semantic/service.py` : alias member→membre codé en dur
+      (vocabulairer générique, pas une entité métier — à généraliser
+      ou retirer)
+- [ ] `data/seed.py` + `data/models.py` + `semantic/definitions/*.yaml` :
+      domaine paroissial = profil démo/legacy volontaire
+      (AUTH_REQUIRED=false ou `axora install --demo`) — hors SaaS

@@ -21,7 +21,7 @@ class CreateRecordTool:
     @property
     def description(self) -> str:
         return (
-            "Create a new business record (e.g. 'Membre', 'Paroisse', 'ZoneGeographique'). "
+            "Create a new business record (e.g. 'Employe', 'Client', 'Produit'). "
             "Validates domain business rules before saving."
         )
 
@@ -32,7 +32,7 @@ class CreateRecordTool:
             "properties": {
                 "entity": {
                     "type": "string",
-                    "description": "Canonical entity name to create (e.g. 'Membre', 'Paroisse').",
+                    "description": "Canonical entity name to create (e.g. 'Employe', 'Client').",
                 },
                 "payload": {
                     "type": "object",

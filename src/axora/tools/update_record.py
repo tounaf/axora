@@ -32,7 +32,7 @@ class UpdateRecordTool:
             "properties": {
                 "entity": {
                     "type": "string",
-                    "description": "Canonical entity name to update (e.g. 'Membre', 'Paroisse').",
+                    "description": "Canonical entity name to update (e.g. 'Employe', 'Client').",
                 },
                 "record_id": {
                     "type": "string",

@@ -27,7 +27,7 @@ class DiscoverModelTool:
             "properties": {
                 "concept": {
                     "type": "string",
-                    "description": "Optional concept name or synonym to inspect (e.g. 'Membre', 'Paroisse', 'église'). If omitted, returns an overview of all concepts.",
+                    "description": "Optional concept name or synonym to inspect (e.g. 'Employe', 'Client', 'Produit'). If omitted, returns an overview of all concepts.",
                 },
                 "include": {
                     "type": "array",

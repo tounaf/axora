@@ -81,7 +81,7 @@
           </svg>
           <span>Assistant</span>
         </a>
-        <a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="alert('Modèle sémantique: gestion_paroissiale v0.2. Entités: Paroisse, ZoneGeographique, Membre, Association')">
+        <a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="showModelOverview()">
           <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
           </svg>
@@ -93,7 +93,7 @@
           </svg>
           <span>Données</span>
         </a>
-        <a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="alert('Outils enregistrés: discover_model, query_data, create_record, update_record')">
+        <a class="flex items-center space-x-3 px-3.5 py-2.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#13233c] text-sm font-medium transition" href="#" onclick="showToolsList()">
           <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
             <path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
@@ -967,6 +967,36 @@
     function axoraBadgeStyle(value) {
       const t = AXORA_TONES[axoraToneFor(value)];
       return `background:${t.bg};color:${t.fg};border:1px solid ${t.bd}`;
+    }
+
+    // AX-17 : vue d'ensemble du modèle actif + outils — dynamique,
+    // plus de texte de démo en dur.
+    async function showModelOverview() {
+      try {
+        const pq = axoraProjectQs();
+        const resp = await fetch('/api/v1/model/overview' + (pq ? '?' + pq : ''), { credentials: 'same-origin' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const d = await resp.json();
+        const ents = (d.entities || []).map(e =>
+          `${e.label || e.name} (${e.name}) — ${(e.synonyms || []).slice(0, 3).join(', ') || 'aucun synonyme'}${e.table ? ' · table ' + e.table : ''}`
+        ).join('\n');
+        alert(`Modèle : ${d.model_name} v${d.version}\n\nEntités (${(d.entities || []).length}) :\n${ents || 'aucune'}`);
+      } catch (e) {
+        alert('Modèle indisponible : ' + (e.message || e));
+      }
+    }
+
+    async function showToolsList() {
+      try {
+        const pq = axoraProjectQs();
+        const resp = await fetch('/api/v1/tools' + (pq ? '?' + pq : ''), { credentials: 'same-origin' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const d = await resp.json();
+        const names = (d.tools || []).map(t => t.name || t.function?.name || JSON.stringify(t)).join(', ');
+        alert(`Outils disponibles (${(d.tools || []).length}) :\n${names}`);
+      } catch (e) {
+        alert('Outils indisponibles : ' + (e.message || e));
+      }
     }
 
     function viewQuerySpec(d) {

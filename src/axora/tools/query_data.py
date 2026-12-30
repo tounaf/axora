@@ -33,7 +33,7 @@ class QueryDataTool:
     def description(self) -> str:
         return (
             "Query business data through structured semantic filters. Supports entity selection, "
-            "field projections, relational filters (e.g. 'paroisse.nom', 'zone.nom'), aggregations "
+            "field projections, relational filters (e.g. 'manager.nom', 'client.ville'), aggregations "
             "(group_by/measures/sort for counts, totals, averages and rankings) and limits."
         )
 
@@ -44,7 +44,7 @@ class QueryDataTool:
             "properties": {
                 "entity": {
                     "type": "string",
-                    "description": "Canonical entity or concept name to query (e.g. 'Membre', 'Paroisse').",
+                    "description": "Canonical entity or concept name to query (e.g. 'Employe', 'Client').",
                 },
                 "select": {
                     "type": "array",
@@ -56,7 +56,7 @@ class QueryDataTool:
                     "items": {
                         "type": "object",
                         "properties": {
-                            "path": {"type": "string", "description": "Field or relational path (e.g. 'nom', 'paroisse.nom', 'zone.nom')."},
+                            "path": {"type": "string", "description": "Field or relational path (e.g. 'nom', 'manager.nom', 'client.ville')."},
                             "operator": {"type": "string", "enum": ["equals", "contains", "in", "during", "greater_than", "less_than"]},
                             "value": {"description": "Value to match against (list for 'in'; 'YYYY', 'YYYY-MM', 'YYYY-Qn' or 'YYYY-MM-DD' for 'during')."},
                         },
