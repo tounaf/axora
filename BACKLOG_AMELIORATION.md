@@ -718,11 +718,20 @@ prompt + outil `read_file` paginé.
 
 ### Tâches (phases F1→F4)
 
-- [ ] F1 — Port `FileStore` + impl locale + `axora_files` + endpoints
+- [x] F1 — Port `FileStore` + impl locale + `axora_files` + endpoints
       `/files` (upload/list/get/delete) + validation MIME/taille
-- [ ] F2 — Extraction texte async + injection prompt + `read_file` paginé
-- [ ] F3 — Pièces jointes UI chat (paperclip, preview) + quotas par plan
-- [ ] F4 — Impl S3 + antivirus + OCR/images + quotas stockage `/account`
+- [x] F2 — Extraction texte async (pdf/docx/xlsx/csv/txt) + injection
+      prompt + outil `read_file` paginé
+- [x] F3 — Pièces jointes UI chat (paperclip, chips, statuts) + quotas
+      par plan (`FILE_QUOTAS_JSON`, plan billing résolu par requête)
+- [x] F4 — `S3FileStore` (boto3, env vars) + `storage_bytes` par projet
+      dans `/org/projects` — *commit 6da4467*
 
-**Décisions à trancher** : taille max V1 (10 Mo ?), whitelist formats,
-viewer = lecture des fichiers ?, facturation stockage (incluse vs au Go).
+**Reste / différé** : test live S3 (bucket réel), antivirus (ClamAV ou
+service), OCR/images, suppression fichiers en lot, fichiers dans le mode
+legacy (:8015 — SaaS uniquement pour l'instant).
+
+**Décisions appliquées** : 10 Mo défaut (5 Mo trial / 25 Mo pro),
+formats pdf/docx/xlsx/csv/txt/md/json + images stockées, viewer =
+lecture (read_file disponible, pas d'upload restrictif V1), stockage
+**inclus dans les plans** avec quotas.
