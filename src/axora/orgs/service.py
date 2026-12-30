@@ -7,6 +7,7 @@ it never knows about orgs.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -79,6 +80,29 @@ _BOOTSTRAP_MANIFEST = """model:
     L'agent doit interviewer l'utilisateur puis proposer un modèle via design_model.
   entities: {}
 """
+
+
+def _sqlite_storage_bytes(db_url: str) -> int:
+    """Sum axora_files.size_bytes for sqlite project DBs (AX-15 quota display).
+
+    Returns 0 for non-sqlite URLs or missing tables — never raises."""
+    if not db_url.startswith("sqlite"):
+        return 0
+    path = db_url.split("///", 1)[-1]
+    try:
+        import sqlite3
+        conn = sqlite3.connect(path)
+        try:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(size_bytes),0) FROM axora_files"
+            ).fetchone()
+            return int(row[0] or 0)
+        except sqlite3.Error:
+            return 0
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _slugify(name: str) -> str:
@@ -640,6 +664,7 @@ class OrgService:
                 out.append({
                     "id": p.id, "name": p.name, "slug": p.slug,
                     "role": role, "status": p.status,
+                    "storage_bytes": await asyncio.to_thread(_sqlite_storage_bytes, p.db_url),
                     "created_at": p.created_at.isoformat() if p.created_at else None,
                 })
             return out

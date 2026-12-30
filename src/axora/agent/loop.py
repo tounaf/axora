@@ -142,6 +142,15 @@ async def run_agent_loop(
             "and explain in plain terms what changed (the user may need to switch "
             "workspace via the selector)."
         )
+    tool_names = {t.get("function", {}).get("name") for t in tools_schema}
+    if "read_file" in tool_names:
+        system_instruction += (
+            "\n- Uploaded files appear as '=== File: name ===' sections in the prompt "
+            "(extracted text, possibly truncated) or can be read on demand with "
+            "`read_file` (paginated via offset/limit). When the user refers to an "
+            "attached file, use its content to answer; for large files prefer "
+            "read_file pages over assuming the excerpt is complete."
+        )
 
     for iteration in range(1, limit + 1):
         prompt = context.build_prompt()

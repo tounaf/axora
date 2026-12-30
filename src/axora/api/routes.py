@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.responses import StreamingResponse
 
@@ -20,6 +21,7 @@ from axora.config import settings
 from axora.conversations.compaction import schedule_compaction
 from axora.conversations.store import InMemoryConversationStore
 from axora.data.dynamic_models import build_dynamic_tables
+from axora.files.service import FileError, FileNotFound, FileQuotaExceeded, FileTooLarge
 from axora.llm.provider import get_llm_adapter
 from axora.progress import ProgressCallback, ProgressEvent
 from axora.orgs.service import OrgError, ProjectAccessDenied, org_service
@@ -133,6 +135,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="Intent message from user")
     conversation_id: str | None = Field(default=None, description="Optional persistent conversation session UUID")
     project_id: str | None = Field(default=None, description="AX-14: target workspace (default = first project)")
+    file_ids: list[str] = Field(default_factory=list, description="AX-15: ids of files uploaded to this workspace")
 
 
 class ChatResponse(BaseModel):
@@ -167,6 +170,13 @@ def _extract_view(context: Any, view_registry: ViewRegistry) -> dict[str, Any] |
 
 def _store_of(runtime: Any) -> Any:
     return runtime.conversation_store if isinstance(runtime, TenantRuntime) else runtime["conversation_store"]
+
+
+def _file_service_of(runtime: Any) -> Any:
+    """AX-15: file service is SaaS-only (per-project DB). Legacy → None."""
+    if isinstance(runtime, TenantRuntime):
+        return getattr(runtime, "file_service", None)
+    return runtime.get("file_service")
 
 
 def _compact_view_for_storage(view: dict[str, Any] | None) -> tuple[str | None, dict[str, Any] | None]:
@@ -207,12 +217,47 @@ async def _process_chat_message(
 
     meta = await store.get_or_create(request.conversation_id, first_user_message=request.message)
     window = await store.context_for_agent(meta.id)
-    await store.append(meta.id, role="user", content=request.message)
+
+    # AX-15: resolve attachments — extracted text is injected into the
+    # prompt prefix (bounded), filenames are marked on the stored message.
+    attachments_prefix = ""
+    attached_names: list[str] = []
+    file_service = _file_service_of(runtime)
+    if request.file_ids and file_service is not None:
+        try:
+            infos = await file_service.get_extracted(request.file_ids[:10])
+            sections = []
+            for fid in request.file_ids[:10]:
+                info = infos.get(fid)
+                if info is None:
+                    continue
+                attached_names.append(info["filename"])
+                text = info.get("extracted_text")
+                if text:
+                    sections.append(f"=== File: {info['filename']} ===\n{text}")
+                else:
+                    sections.append(
+                        f"=== File: {info['filename']} ===\n"
+                        f"(extraction: {info.get('extraction_status', 'pending')} — "
+                        "utilisez read_file pour le contenu)")
+            if sections:
+                attachments_prefix = "\n\n".join(sections)
+        except Exception:
+            logger.warning("file attachment resolution failed", exc_info=True)
+
+    stored_content = request.message
+    if attached_names:
+        stored_content += "\n[Pièces jointes : " + ", ".join(attached_names) + "]"
+    await store.append(meta.id, role="user", content=stored_content)
+
+    history_prefix = "\n\n".join(
+        p for p in (window.summary, attachments_prefix) if p
+    ) or None
 
     run_result = await agent_runtime.process_intent_with_context(
         user_message=request.message,
         history=window.messages,
-        history_prefix=window.summary,
+        history_prefix=history_prefix,
         progress_callback=progress_callback,
         context_entity=meta.context_entity,
         known_entities=list(meta.known_entities),
@@ -588,6 +633,110 @@ async def org_remove_member(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except OrgError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# AX-15 — Pièces jointes (upload/list/download/delete) — SaaS per-project
+# ---------------------------------------------------------------------------
+
+
+def _require_file_service(runtime: Any) -> Any:
+    svc = _file_service_of(runtime)
+    if svc is None:
+        raise HTTPException(status_code=404, detail="Les pièces jointes ne sont pas disponibles dans ce mode.")
+    return svc
+
+
+async def _caller_plan(account_id: str | None) -> str | None:
+    if not account_id:
+        return None
+    try:
+        sub = await billing_service.subscription(account_id)
+        return (sub or {}).get("plan")
+    except Exception:
+        return None
+
+
+@router.post("/files", status_code=status.HTTP_201_CREATED)
+async def upload_file(
+    http_request: Request,
+    file: UploadFile = File(...),
+    project_id: str | None = None,
+    conversation_id: str | None = None,
+):
+    """Upload an attachment into the resolved workspace (max size/plan quota)."""
+    runtime, owner_id = await _resolve_runtime(http_request, project_id=project_id)
+    svc = _require_file_service(runtime)
+    data = await file.read()
+    try:
+        meta = await svc.upload(
+            filename=file.filename or "fichier",
+            mime=file.content_type,
+            data=data,
+            uploaded_by=owner_id,
+            plan=await _caller_plan(owner_id),
+            conversation_id=conversation_id,
+        )
+    except FileTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    except FileQuotaExceeded as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    except FileError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return meta
+
+
+@router.get("/files")
+async def list_files(http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    svc = _require_file_service(runtime)
+    files = await svc.list()
+    return {"files": files, "storage_used_bytes": await svc.storage_used()}
+
+
+@router.get("/files/{file_id}/download")
+async def download_file(file_id: str, http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    svc = _require_file_service(runtime)
+    try:
+        found = await svc.get_bytes(file_id)
+    except FileNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Fichier introuvable.")
+    meta, data = found
+    return Response(
+        content=data,
+        media_type=meta["mime"],
+        headers={"Content-Disposition": f'attachment; filename="{meta["filename"]}"'},
+    )
+
+
+@router.get("/files/{file_id}/content")
+async def file_content(file_id: str, http_request: Request, project_id: str | None = None):
+    """Extracted text preview (bounded) for the UI."""
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    svc = _require_file_service(runtime)
+    infos = await svc.get_extracted([file_id])
+    info = infos.get(file_id)
+    if info is None:
+        raise HTTPException(status_code=404, detail="Fichier introuvable.")
+    return {
+        "file_id": file_id,
+        "extraction_status": info["extraction_status"],
+        "content": (info.get("extracted_text") or "")[:20000],
+    }
+
+
+@router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_file(file_id: str, http_request: Request, project_id: str | None = None):
+    runtime, _ = await _resolve_runtime(http_request, project_id=project_id)
+    svc = _require_file_service(runtime)
+    try:
+        await svc.delete(file_id)
+    except FileNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/views/types")

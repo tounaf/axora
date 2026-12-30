@@ -92,5 +92,25 @@ class Settings(BaseSettings):
     # amount en unité majeure (ex. Ariary pour MGA).
     CREDIT_PACKS_JSON: str = ""
 
+    # AX-15 — Import de fichiers & pièces jointes
+    # Stockage : local (disque projet) ou s3 (bucket compatible S3).
+    FILE_STORAGE_PROVIDER: str = "local"     # local|s3
+    FILE_MAX_BYTES: int = 10 * 1024 * 1024   # 10 Mo par fichier (défaut)
+    FILE_EXTRACT_MAX_CHARS: int = 200_000    # borne du texte injecté au prompt
+    # S3 (PREPROD/PROD) — endpoint optionnel pour MinIO & cie.
+    FILE_S3_BUCKET: str = ""
+    FILE_S3_ENDPOINT: str = ""
+    FILE_S3_ACCESS_KEY: str = ""
+    FILE_S3_SECRET_KEY: str = ""
+    FILE_S3_REGION: str = "us-east-1"
+    # Quotas par plan (JSON) : {"trial": {"max_file_bytes","max_files","max_total_bytes"}, ...}
+    # Plans inconnus → quota "default".
+    FILE_QUOTAS_JSON: str = (
+        '{"default":{"max_file_bytes":10485760,"max_files":50,"max_total_bytes":524288000},'
+        '"trial":{"max_file_bytes":5242880,"max_files":20,"max_total_bytes":104857600},'
+        '"standard":{"max_file_bytes":10485760,"max_files":100,"max_total_bytes":1073741824},'
+        '"pro":{"max_file_bytes":26214400,"max_files":500,"max_total_bytes":5368709120}}'
+    )
+
 
 settings = Settings()
