@@ -831,3 +831,10 @@ image/jpeg, 32 Ko).
 **Reste possible** : recadrage/redimensionnement à l'upload,
 OCR sur les images, image principale explicite (vs convention
 « première image »), upload direct de photo depuis la modale.
+- [x] Flag `hidden: true` sur AttributeDefinition : attribut conservé en
+      base/vues/export mais masqué du formulaire d'édition — appliqué à
+      `id_employe` et `nom_complet` du manifeste MadaTech (doublons
+      techniques/dérivés)
+- [x] Fix pré-remplissage modale : lookup `record[attribut]` puis
+      `record[colonne]` (les lignes de vue sont sémantiques, GET /records
+      renvoie les colonnes) + applyRecordToView écrit la clé sémantique

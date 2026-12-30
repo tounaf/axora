@@ -8,6 +8,9 @@ class AttributeDefinition(BaseModel):
     description: str | None = None
     label: str | None = None
     allowed_values: list[str] | None = None
+    # AX-17 : true = attribut métier conservé en base/vues mais masqué
+    # des formulaires d'édition (codes techniques, champs dérivés…)
+    hidden: bool = False
 
 
 class RelationshipDefinition(BaseModel):

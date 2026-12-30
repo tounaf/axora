@@ -1483,7 +1483,9 @@
       __recordModalCtx.canWrite = canWrite;
       document.getElementById('recordModalSave').classList.toggle('hidden', !canWrite);
       document.getElementById('recordModalDelete').classList.toggle('hidden', !canWrite || __recordModalCtx.mode !== 'edit');
-      const keys = Object.keys(attrs);
+      // AX-17 : les attributs `hidden` (codes techniques, champs dérivés)
+      // restent en base et dans les vues, mais ne sont pas éditables ici.
+      const keys = Object.keys(attrs).filter(k => !attrs[k].hidden);
       if (!keys.length) {
         body.innerHTML = '<div class="text-xs text-slate-400 p-2">Aucun attribut modifiable pour cette entité.</div>';
         return;

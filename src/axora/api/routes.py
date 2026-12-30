@@ -827,6 +827,7 @@ async def record_schema(http_request: Request, entity: str, project_id: str | No
                 "label": attr.label or name,
                 "required": name in getattr(entity_def, "required", []) or False,
                 "allowed_values": attr.allowed_values,
+                "hidden": bool(getattr(attr, "hidden", False)),
             }
             for name, attr in entity_def.attributes.items()
         },
