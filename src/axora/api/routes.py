@@ -48,6 +48,7 @@ from axora.views.builders import (
     DynamicMetricCardsBuilder,
     DynamicGridViewBuilder,
     DynamicCalendarViewBuilder,
+    DynamicKanbanViewBuilder,
     DiagramViewBuilder,
 )
 
@@ -80,6 +81,7 @@ def _ensure_legacy() -> dict[str, Any]:
     view_registry.register(DynamicMetricCardsBuilder())
     view_registry.register(DynamicGridViewBuilder(semantic_service))
     view_registry.register(DynamicCalendarViewBuilder(semantic_service))
+    view_registry.register(DynamicKanbanViewBuilder(semantic_service))
     view_registry.register(DiagramViewBuilder())
 
     tool_registry = ToolRegistry()

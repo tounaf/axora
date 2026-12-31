@@ -87,6 +87,10 @@ class RenderViewTool:
                     "type": "string",
                     "description": "Column used as event title when view_type is 'calendar' (auto-detected otherwise).",
                 },
+                "group_field": {
+                    "type": "string",
+                    "description": "Record column used as Kanban columns when view_type is 'kanban' (status-like field, auto-detected otherwise).",
+                },
                 "diagram_type": {
                     "type": "string",
                     "description": "Diagram subtype when view_type is 'diagram' (flowchart, er, org, sequence, gantt, mindmap...).",
@@ -120,6 +124,7 @@ class RenderViewTool:
         start_field = arguments.get("start_field")
         end_field = arguments.get("end_field")
         title_field = arguments.get("title_field")
+        group_field = arguments.get("group_field")
 
         if source or diagram_type:
             if not isinstance(data, dict):
@@ -166,6 +171,7 @@ class RenderViewTool:
                 start_field=start_field,
                 end_field=end_field,
                 title_field=title_field,
+                group_field=group_field,
                 query=query_spec,
             )
             return ToolResult(

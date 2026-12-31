@@ -191,7 +191,11 @@ async def run_agent_loop(
             "(congés, événements, planning, échéances, RDV) — use it whenever "
             "records have date fields and the user asks to see a schedule. "
             "'diagram' for Mermaid diagrams. Prefer 'calendar' over 'table' "
-            "when the request mentions dates/planning/calendrier."
+            "when the request mentions dates/planning/calendrier. "
+            "'kanban' for workflow/status data (tickets, user stories, "
+            "tâches, pipeline) — columns = status field, cards draggable "
+            "to change status. Prefer 'kanban' when the user mentions "
+            "kanban, backlog, pipeline or statuses."
         )
     if "list_attachments" in tool_names:
         system_instruction += (

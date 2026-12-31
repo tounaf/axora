@@ -930,3 +930,44 @@ congés, événements, planning, échéances, RDV.
 - [ ] Filtres par employé/type dans la vue calendrier
 - [ ] Congés : `duree_jours` calculé + workflow validation +
       décrément `solde_conge` (cf. reliquat AX-16)
+
+---
+
+## AX-20 — Vue Kanban (tickets, user stories, pipeline)
+
+**Demande** : présentation Kanban des user stories / tickets du
+projet agile (MadaFlow) — avant : simple liste ou grille de fiches.
+
+**Livré** :
+
+- [x] `DynamicKanbanViewBuilder` (`views/builders.py`, hérite des
+      helpers du builder calendrier) :
+      - `group_field` auto : allowed_values nommé statut/état/phase…
+        sinon **attribut string nommé statut même sans
+        allowed_values** (cas réel MadaFlow), surchargeable via
+        param `group_field`
+      - colonnes ordonnées par `allowed_values` du manifeste, sinon
+        **heuristique workflow** (backlog→à faire→en cours→revue→
+        terminé→annulé, accents normalisés)
+      - titre : attribut `titre/title/sujet/nom…` sinon affichage de
+        relation ; badges = allowed_values + priorités ; meta =
+        number/date (story points, échéances)
+      - payload : `columns`, `fields` (group/title/badges/meta),
+        `column_order`, `records`, `query`
+- [x] Enregistrement SaaS + legacy ; `render_view` param
+      `group_field` ; guideline agent « kanban pour workflow/statuts »
+- [x] Frontend `renderKanbanView` : colonnes scrollables, en-tête
+      coloré + compteur, cartes (titre, badges colorés, meta,
+      photo), **drag & drop** carte→colonne = PATCH du champ groupe
+      (avec rollback visuel + alerte si erreur), clic carte →
+      modale d'édition, « + Ajouter » global et **par colonne**
+      (statut pré-rempli), colonnes reconstruites depuis
+      `d.records` après CRUD, ordre workflow préservé côté client
+- [x] Vérifié live : Ticket MadaFlow → colonnes À faire / En cours
+      / Supprimé, titre=titre, badge priorite, meta story_points
+
+**Limites / suite possible** :
+
+- [ ] Sous-colonnes / swimlanes (par priorité, par assigné)
+- [ ] WIP limits par colonne
+- [ ] Filtre rapide par projet/assigné dans la vue

@@ -831,6 +831,16 @@
             <div id="${uid}"></div>
           </div>
         `;
+      } else if (viewData && viewData.view_type === 'kanban' && viewData.data) {
+        const uid = 'axv-' + Math.random().toString(36).slice(2);
+        window.__axoraDynViews = window.__axoraDynViews || {};
+        window.__axoraDynViews[uid] = { kind: 'kanban', payload: viewData };
+        dynViewIds.push(uid);
+        viewHtml = `
+          <div class="axora-view border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs mt-3" id="${uid}-wrap">
+            <div id="${uid}"></div>
+          </div>
+        `;
       } else if (viewData && viewData.view_type === 'grid' && viewData.data) {
         const uid = 'axv-' + Math.random().toString(36).slice(2);
         window.__axoraDynViews = window.__axoraDynViews || {};
@@ -912,6 +922,7 @@
         else if (entry.kind === 'table') renderTableView(el, entry.payload);
         else if (entry.kind === 'grid') renderGridView(el, entry.payload);
         else if (entry.kind === 'calendar') renderCalendarView(el, entry.payload);
+        else if (entry.kind === 'kanban') renderKanbanView(el, entry.payload);
       } catch (e) {
         el.innerHTML = '<div class="text-[11px] text-slate-400 p-3">Visualisation indisponible.</div>';
       }
@@ -1588,6 +1599,216 @@
       });
     }
 
+    // === AX-20 : vue Kanban (tickets, user stories, pipeline…) ===
+    function kanbanRelTitle(r) {
+      const relPrefixes = new Set();
+      for (const k of Object.keys(r)) {
+        const i = k.indexOf('.');
+        if (i > 0) relPrefixes.add(k.slice(0, i));
+      }
+      for (const k of Object.keys(r)) {
+        if (!k.includes('.') && relPrefixes.has(k) && r[k]) return String(r[k]);
+      }
+      return '';
+    }
+    function kanbanCardFromRecord(r, d) {
+      const f = d.fields || {};
+      const idCol = d.id_column || 'id';
+      let title = '';
+      if (f.title && r[f.title] != null && String(r[f.title]).trim()) title = String(r[f.title]);
+      if (!title) title = kanbanRelTitle(r);
+      if (!title) {
+        for (const [k, v] of Object.entries(r)) {
+          if (k.includes('.') || v == null || typeof v === 'object') continue;
+          if (k === f.group || k === idCol || k === f.title) continue;
+          const s = String(v).trim();
+          if (s) { title = s; break; }
+        }
+      }
+      const pick = (list) => (list || [])
+        .map(b => ({ label: b.label, value: r[b.key] }))
+        .filter(b => b.value !== null && b.value !== undefined && String(b.value).trim())
+        .map(b => ({ label: b.label, value: String(b.value) }));
+      return {
+        title: title || 'Élément',
+        badges: pick(f.badges).slice(0, 3),
+        meta: pick(f.meta).slice(0, 4),
+        image: r._photo_url || null,
+        group: r[f.group] !== null && r[f.group] !== undefined ? String(r[f.group]) : '',
+        record_id: r[idCol] || r.id || null,
+        record: r,
+      };
+    }
+    function kanbanColumnsFromRecords(d) {
+      const f = d.fields || {};
+      if (!f.group) return [];
+      const byGroup = {};
+      for (const r of (d.records || [])) {
+        const card = kanbanCardFromRecord(r, d);
+        (byGroup[card.group] = byGroup[card.group] || []).push(card);
+      }
+      const order = Array.isArray(d.column_order) ? d.column_order.slice() : [];
+      const rank = (key) => {
+        const s = String(key).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const rules = [
+          [0, /backlog|todo|a faire|nouveau|new|open|ouvert/],
+          [1, /en cours|in progress|doing|actif/],
+          [2, /revue|review|test|qa|validation/],
+          [3, /termine|done|finished|clos|livre|complete|resolu/],
+          [4, /annul|supprime|rejet|archive|cancel|trash/],
+        ];
+        for (const [r, re] of rules) if (re.test(s)) return r;
+        return 3;
+      };
+      const extras = Object.keys(byGroup).filter(k => !order.includes(k));
+      // Nouvelles colonnes insérées selon l'ordre workflow, pas en fin.
+      for (const k of extras.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
+        const r = rank(k);
+        let pos = order.length;
+        for (let i = 0; i < order.length; i++) {
+          if (order[i] !== '' && rank(order[i]) > r) { pos = i; break; }
+        }
+        order.splice(pos, 0, k);
+      }
+      if (!order.includes('') && byGroup['']) order.push(''); // « — » en dernier
+      return order.map(key => ({
+        key,
+        label: key || '—',
+        count: (byGroup[key] || []).length,
+        cards: byGroup[key] || [],
+        droppable: !!key,
+      }));
+    }
+
+    async function kanbanMoveCard(uid, payload, recordId, newGroup) {
+      const d = payload.data || {};
+      const entity = d.entity;
+      const f = d.fields || {};
+      if (!entity || !f.group) return;
+      const pq = axoraProjectQs();
+      try {
+        const resp = await fetch('/api/v1/records/' + encodeURIComponent(entity) + '/' + encodeURIComponent(recordId) + (pq ? '?' + pq : ''), {
+          method: 'PATCH', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entity, data: { [f.group]: newGroup } }),
+        });
+        if (!resp.ok) {
+          const j = await resp.json().catch(() => ({}));
+          throw new Error(j.detail || ('Erreur ' + resp.status));
+        }
+        const updated = await resp.json().catch(() => null);
+        // Met à jour la ligne locale puis re-rendu des colonnes.
+        const recs = d.records || [];
+        const idx = recs.findIndex(r => String(r[d.id_column || 'id'] || r.id || '') === String(recordId));
+        if (idx >= 0) {
+          if (updated && typeof updated === 'object') {
+            for (const [k, v] of Object.entries(updated)) recs[idx][k] = v;
+          } else {
+            recs[idx][f.group] = newGroup;
+          }
+        }
+        d.records = recs;
+        const el = document.getElementById(uid);
+        if (el) renderKanbanView(el, payload);
+      } catch (e) {
+        alert(e.message || 'Impossible de déplacer la carte.');
+        const el = document.getElementById(uid);
+        if (el) renderKanbanView(el, payload);
+      }
+    }
+
+    function renderKanbanView(el, payload) {
+      const d = payload.data || {};
+      const entity = d.entity || null;
+      const writable = canWriteRecords() && !!entity;
+      const uid = el.id;
+      const columns = kanbanColumnsFromRecords(d);
+      if (!columns.length) {
+        el.innerHTML = '<div class="text-[11px] text-slate-400 p-4">Aucune colonne — champ de regroupement introuvable.</div>';
+        return;
+      }
+
+      el.innerHTML = `
+        <div class="px-4 py-2.5 bg-gradient-to-r from-blue-50/80 via-slate-50 to-slate-50 border-b border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800">
+          <span class="flex items-center gap-2"><span class="w-1.5 h-4 rounded-full bg-blue-500 inline-block"></span>${escapeHtml(payload.title || 'Kanban')}</span>
+          <span class="flex items-center gap-2">
+            <span class="text-[11px] text-slate-500 font-normal">${(d.records || []).length} élément(s)</span>
+            ${writable ? `<button type="button" class="ax-kanban-add-all px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
+          </span>
+        </div>
+        <div class="flex gap-3 p-4 overflow-x-auto items-start">
+          ${columns.map(col => `
+            <div class="ax-kanban-col flex-shrink-0 w-64 rounded-xl bg-slate-100/80 border border-slate-200 flex flex-col max-h-[70vh]" data-col="${escapeHtml(col.key)}">
+              <div class="px-3 py-2 border-b border-slate-200 flex items-center justify-between">
+                <span class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
+                  <span class="w-2 h-2 rounded-full" style="background:${AXORA_TONES[axoraToneFor(col.key)].fg}"></span>
+                  ${escapeHtml(col.label)}
+                </span>
+                <span class="text-[10px] font-semibold text-slate-500 bg-white border border-slate-200 rounded-full px-1.5 py-0.5">${col.count}</span>
+              </div>
+              <div class="ax-kanban-drop flex-1 overflow-y-auto p-2 space-y-2 min-h-[60px]">
+                ${col.cards.map(card => `
+                  <div class="ax-kanban-card bg-white border border-slate-200 rounded-lg p-2.5 shadow-2xs hover:shadow-sm transition-shadow ${writable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}" draggable="${writable ? 'true' : 'false'}" data-rid="${escapeHtml(String(card.record_id || ''))}">
+                    <div class="flex items-start gap-2">
+                      ${card.image ? `<img src="${axoraAssetUrl(card.image)}" class="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" loading="lazy" alt="">` : ''}
+                      <div class="min-w-0 flex-1">
+                        <div class="text-[11px] font-semibold text-slate-800 leading-snug line-clamp-2">${escapeHtml(card.title)}</div>
+                        ${card.badges.length ? `<div class="flex flex-wrap gap-1 mt-1">${card.badges.map(b => `<span class="px-1.5 py-0.5 text-[9px] font-semibold rounded" style="${axoraBadgeStyle(b.value)}">${escapeHtml(b.value)}</span>`).join('')}</div>` : ''}
+                        ${card.meta.length ? `<div class="mt-1 space-y-0.5">${card.meta.map(m => `<div class="text-[9px] text-slate-500"><span class="text-slate-400">${escapeHtml(m.label)}:</span> ${escapeHtml(m.value)}</div>`).join('')}</div>` : ''}
+                      </div>
+                    </div>
+                  </div>`).join('')}
+                ${writable && col.droppable ? `<button type="button" class="ax-kanban-col-add w-full text-[10px] text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md py-1.5 border border-dashed border-slate-300 transition-colors" data-col="${escapeHtml(col.key)}">+ Ajouter</button>` : ''}
+              </div>
+            </div>`).join('')}
+        </div>
+        ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Glisser une carte pour changer son statut · cliquer pour modifier.</div>' : ''}
+      `;
+
+      // Clic carte → modale ; clic « + Ajouter » → création pré-remplie.
+      if (!writable) return;
+      const addAll = el.querySelector('.ax-kanban-add-all');
+      if (addAll) addAll.onclick = () => openRecordModal({ uid, entity, mode: 'create' });
+      el.querySelectorAll('.ax-kanban-card').forEach(cardEl => {
+        cardEl.addEventListener('click', () => {
+          const rid = cardEl.dataset.rid;
+          const col = columns.flatMap(c => c.cards).find(c => String(c.record_id) === rid);
+          if (col && rid) openRecordModal({ uid, entity, mode: 'edit', recordId: rid, record: col.record });
+        });
+      });
+      el.querySelectorAll('.ax-kanban-col-add').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const f = d.fields || {};
+          openRecordModal({ uid, entity, mode: 'create', record: f.group ? { [f.group]: btn.dataset.col } : {} });
+        };
+      });
+      // Drag & drop : carte → colonne
+      el.querySelectorAll('.ax-kanban-card').forEach(cardEl => {
+        cardEl.addEventListener('dragstart', (e) => {
+          e.dataTransfer.setData('text/plain', cardEl.dataset.rid);
+          e.dataTransfer.effectAllowed = 'move';
+          cardEl.classList.add('opacity-40');
+        });
+        cardEl.addEventListener('dragend', () => cardEl.classList.remove('opacity-40'));
+      });
+      el.querySelectorAll('.ax-kanban-drop').forEach(zone => {
+        zone.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          zone.parentElement.classList.add('ring-2', 'ring-blue-400');
+        });
+        zone.addEventListener('dragleave', () => zone.parentElement.classList.remove('ring-2', 'ring-blue-400'));
+        zone.addEventListener('drop', (e) => {
+          e.preventDefault();
+          zone.parentElement.classList.remove('ring-2', 'ring-blue-400');
+          const rid = e.dataTransfer.getData('text/plain');
+          const colKey = zone.parentElement.dataset.col;
+          if (rid && colKey) kanbanMoveCard(uid, payload, rid, colKey);
+        });
+      });
+    }
+
     function gridCardFromRecord(rec, columns) {
       const card = { title: '', subtitle: '', badges: [], meta: [], image: null };
       let badgeCount = 0;
@@ -1671,6 +1892,7 @@
       if (entry.kind === 'table') renderTableView(el, entry.payload);
       else if (entry.kind === 'grid') renderGridView(el, entry.payload);
       else if (entry.kind === 'calendar') renderCalendarView(el, entry.payload);
+      else if (entry.kind === 'kanban') renderKanbanView(el, entry.payload);
     }
 
     let __recordModalCtx = null;
@@ -1870,6 +2092,23 @@
         if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
         d.records = records;
         d.total_count = records.length;
+      } else if (entry.kind === 'kanban') {
+        // Les colonnes sont reconstruites depuis d.records au rendu.
+        const records = d.records || [];
+        const rid = record ? String(record[idCol] || record.id || '') : '';
+        let rec = records.find(r => String(r[idCol] || r.id || '') === rid);
+        if (!rec && ctx.mode === 'edit') rec = records.find(r => String(r[idCol] || r.id || '') === String(ctx.recordId));
+        if (!rec) { rec = {}; records.push(rec); }
+        for (const [name, attr] of Object.entries(attrs)) {
+          const col = attr.column || name;
+          if (record && record[name] !== undefined) {
+            rec[name] = record[name];
+            if (col !== name && col in rec) rec[col] = record[name];
+          }
+        }
+        if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
+        d.records = records;
+        d.total_count = records.length;
       } else if (entry.kind === 'calendar') {
         // Le calendrier se reconstruit depuis d.records à chaque rendu.
         const records = d.records || [];
@@ -1906,7 +2145,7 @@
       if (entry.kind === 'table') {
         d.rows = (d.rows || []).filter(r => String(r.__rid || r.id || '') !== rid);
         d.total_count = d.rows.length;
-      } else if (entry.kind === 'grid' || entry.kind === 'calendar') {
+      } else if (entry.kind === 'grid' || entry.kind === 'calendar' || entry.kind === 'kanban') {
         const idCol = d.id_column || 'id';
         d.records = (d.records || []).filter(r => String(r[idCol] || r.id || '') !== rid);
         d.total_count = d.records.length;

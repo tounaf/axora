@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from typing import Any
 from axora.semantic.service import SemanticModelService
 from axora.views.interface import ColumnMetadata, ViewBuilderInterface, ViewPayload
@@ -639,6 +640,214 @@ class DynamicCalendarViewBuilder(ViewBuilderInterface):
                 "id_column": rid_key,
                 "fields": {"start": start_field, "end": end_field,
                            "kind": kind_key, "title": title_field},
+                "records": records,
+                **({"query": query} if query else {}),
+            },
+        )
+
+
+class DynamicKanbanViewBuilder(DynamicCalendarViewBuilder):
+    """Renders records as a Kanban board — one column per value of a
+    status-like field (tickets, user stories, tâches, pipeline…).
+
+    Auto-détection :
+    - group_field : attribut à allowed_values nommé statut/status/état/
+      phase/étape en priorité, sinon 1er allowed_values, surchargeable
+      via group_field.
+    - title : attribut nommé titre/title/sujet/nom… sinon affichage de
+      relation, sinon 1er attribut string.
+    - badges : autres attributs à allowed_values (priorité…).
+    - meta : attributs number/date (story points, échéances…).
+    """
+
+    _TITLE_KEY_RE = re.compile(
+        r"^(titre|title|sujet|intitule|objet|nom|name|libelle|summary|resume)$", re.I)
+    _GROUP_KEY_RE = re.compile(
+        r"statut|status|etat|state|phase|etape|colonne|kanban|stage", re.I)
+
+    @property
+    def view_type(self) -> str:
+        return "kanban"
+
+    _BADGE_KEY_RE = re.compile(r"priorite|priority|severite|urgence|categorie|type", re.I)
+    # Ordre « workflow » pour les colonnes sans allowed_values :
+    # backlog → à faire → en cours → en revue → terminé → annulé.
+    _COL_RANK = [
+        (0, r"backlog|todo|a faire|nouveau|new|open|ouvert"),
+        (1, r"en cours|in progress|doing|actif"),
+        (2, r"revue|review|test|qa|validation"),
+        (3, r"termine|done|finished|clos|livre|complete|resolu"),
+        (4, r"annul|supprime|rejet|archive|cancel|trash"),
+    ]
+
+    def _pick_group_field(self, entity_def, records) -> str | None:
+        if entity_def:
+            allowed = [k for k, a in entity_def.attributes.items() if a.allowed_values]
+            named = [k for k in allowed if self._GROUP_KEY_RE.search(k)]
+            if named:
+                return named[0]
+            if allowed:
+                return allowed[0]
+            # Pas d'allowed_values : attribut string nommé statut/état/phase…
+            for k, a in entity_def.attributes.items():
+                if a.type in ("string", "text") and self._GROUP_KEY_RE.search(k):
+                    return k
+            # Repli : 1er attribut string non-date présent dans les données
+            keys = [k for r in records[:5] if isinstance(r, dict) for k in r.keys()]
+            for k in dict.fromkeys(keys):
+                if "." in k or k == "id":
+                    continue
+                attr = entity_def.attributes.get(k)
+                if attr and attr.type in ("string", "text"):
+                    return k
+        keys = [k for r in records[:5] if isinstance(r, dict) for k in r.keys()]
+        return next((k for k in dict.fromkeys(keys)
+                     if "." not in k and k != "id"), None)
+
+    @classmethod
+    def _col_rank(cls, key: str) -> tuple[int, str]:
+        s = unicodedata.normalize("NFD", str(key).lower())
+        s = "".join(c for c in s if not unicodedata.combining(c))
+        for rank, pattern in cls._COL_RANK:
+            if re.search(pattern, s):
+                return rank, key
+        return 3, key
+
+    def _pick_title_attr(self, entity_def, rec: dict, group_field: str | None,
+                         rel_names: list[str]) -> str | None:
+        if entity_def:
+            for k in entity_def.attributes:
+                if k != group_field and self._TITLE_KEY_RE.match(k):
+                    return k
+        for k in rec.keys():
+            if "." not in k and k != group_field and k != "id" \
+                    and self._TITLE_KEY_RE.match(k):
+                return k
+        return None
+
+    def _card_for(self, rec: dict, entity_def, fields: dict,
+                  rel_names: list[str], rid_key: str) -> dict[str, Any]:
+        title_attr = fields.get("title")
+        title = ""
+        if title_attr and rec.get(title_attr):
+            title = str(rec[title_attr])
+        if not title:
+            title = self._title_for(rec, entity_def, fields.get("group"), rel_names)
+        badges = []
+        for b in fields.get("badges", []):
+            v = rec.get(b["key"])
+            if v is not None and str(v).strip():
+                badges.append({"label": b["label"], "value": str(v)})
+        meta = []
+        for m in fields.get("meta", []):
+            v = rec.get(m["key"])
+            if v is not None and str(v).strip():
+                meta.append({"label": m["label"], "value": str(v)})
+        return {
+            "title": title,
+            "badges": badges[:3],
+            "meta": meta[:4],
+            "image": rec.get("_photo_url"),
+            "group": str(rec.get(fields["group"])) if rec.get(fields["group"]) is not None else "",
+            "record_id": rec.get(rid_key) or rec.get("id"),
+            "record": rec,
+        }
+
+    def build(
+        self,
+        data: Any,
+        title: str = "Kanban",
+        description: str | None = None,
+        entity_name: str | None = None,
+        group_field: str | None = None,
+        title_field: str | None = None,
+        query: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> ViewPayload:
+        records: list[dict[str, Any]] = []
+        if isinstance(data, dict):
+            records = data.get("rows") or data.get("records") or []
+            entity_name = entity_name or data.get("entity")
+        elif isinstance(data, list):
+            records = data
+
+        entity_def = (
+            self._semantic.get_entity_details(entity_name)
+            if (self._semantic and entity_name) else None
+        )
+        rel_names = list(entity_def.relationships.keys()) if entity_def else []
+        group_field = group_field or self._pick_group_field(entity_def, records)
+        if not group_field:
+            return ViewPayload(
+                view_type="kanban",
+                title=title,
+                description=description or "Aucun champ de regroupement disponible",
+                data={"columns": [], "entity": entity_name, "records": records,
+                      "fields": {"group": None},
+                      **({"query": query} if query else {})},
+            )
+
+        title_attr = title_field or self._pick_title_attr(
+            entity_def, records[0] if records else {}, group_field, rel_names)
+
+        # badges = autres allowed_values ou priorités ; meta = number/date
+        badges, meta = [], []
+        if entity_def:
+            for k, a in entity_def.attributes.items():
+                if k == group_field:
+                    continue
+                label = a.label or _humanize(k)
+                if a.allowed_values or self._BADGE_KEY_RE.search(k):
+                    badges.append({"key": k, "label": label})
+                elif a.type in ("number", "integer", "float", "decimal", "date", "datetime"):
+                    meta.append({"key": k, "label": label})
+        badges = badges[:3]
+        meta = meta[:4]
+        fields = {"group": group_field, "title": title_attr,
+                  "badges": badges, "meta": meta}
+
+        rid_key = entity_def.storage.id if entity_def else "id"
+        # Colonnes : ordre des allowed_values du manifeste, puis extras triés
+        allowed_values = []
+        if entity_def and group_field in entity_def.attributes:
+            allowed_values = list(entity_def.attributes[group_field].allowed_values or [])
+        cards_by_group: dict[str, list[dict[str, Any]]] = {}
+        for rec in records:
+            if not isinstance(rec, dict):
+                continue
+            card = self._card_for(rec, entity_def, fields, rel_names, rid_key)
+            cards_by_group.setdefault(card["group"], []).append(card)
+
+        seen = set(allowed_values)
+        extras = sorted((k for k in cards_by_group if k and k not in seen),
+                        key=self._col_rank)
+        column_order = [str(v) for v in allowed_values] + extras + ([""] if "" in cards_by_group else [])
+        columns = []
+        for key in column_order:
+            cards = cards_by_group.get(key, [])
+            columns.append({
+                "key": key,
+                "label": key if key else "—",
+                "count": len(cards),
+                "cards": cards,
+            })
+
+        entity_label = (
+            (entity_def.label if entity_def and entity_def.label else None)
+            or _humanize(entity_name) if entity_name else "Éléments"
+        )
+        group_label = _humanize(group_field)
+        return ViewPayload(
+            view_type="kanban",
+            title=title or f"Kanban — {entity_label}",
+            description=description or f"{len(records)} élément(s) · {group_label}",
+            data={
+                "columns": columns,
+                "entity": entity_name,
+                "id_column": rid_key,
+                "fields": fields,
+                "column_order": column_order,
+                # AX-16 : données brutes pour re-rendu interactif après CRUD
                 "records": records,
                 **({"query": query} if query else {}),
             },
