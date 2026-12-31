@@ -22,3 +22,4 @@ model.yaml
 data/tenants/
 data/orgs/
 axora_control.db
+deploy/k8s/secret.yaml

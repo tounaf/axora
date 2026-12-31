@@ -102,6 +102,24 @@ Après le premier lancement, éditez `.env` : `ADMIN_EMAILS` (backoffice), `LLM_
 
 **Sauvegarde** : `tar czf backup.tar.gz data/` — compte, billing, projets et fichiers sont tous dans `./data`.
 
+### 3ter. Déploiement Kubernetes
+
+Manifests dans `deploy/k8s/` + script `scripts/deploy-k8s.sh` :
+
+```bash
+# Optionnel : builder/pousser l'image vers votre registry
+export AXORA_REGISTRY=ghcr.io/votreorg
+export ADMIN_EMAILS=admin@axora.mg
+export LLM_PROVIDER=gemini LLM_API_KEY=... LLM_MODEL=gemini-2.0-flash
+export OAUTH_BASE_URL=https://axora.mg INGRESS_HOST=axora.mg
+
+./scripts/deploy-k8s.sh --tag 1.0.0
+```
+
+Contenu : namespace `axora`, ConfigMap (env non sensibles), Secret généré (gitignoré), PVC 10Gi pour `/app/data`, Deployment (1 réplique — SQLite), Service ClusterIP, Ingress nginx. `postgres.yaml` optionnel pour un control plane Postgres.
+
+⚠️ **`replicas: 1` obligatoire** : les données sont des SQLite sur PVC `ReadWriteOnce`. Le multi-réplicas nécessite une migration Postgres des tenants — pas encore supportée.
+
 ---
 
 ## 🧪 Exécution des Tests

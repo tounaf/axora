@@ -1,0 +1,23 @@
+# PVC des données Axora : /app/data contient
+#   - control.db            → control plane (comptes, billing, audit)
+#   - orgs/<org>/<proj>/    → tenant.db (SQLite métier), manifest.yaml, files/
+#
+# ⚠️ SQLite = accès mono-pod. Garder replicas: 1 (voir deployment.yaml).
+# Pour du multi-réplicas il faudrait migrer le control plane ET les bases
+# tenant vers Postgres — pas encore supporté.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: axora-data
+  namespace: axora
+  labels:
+    app.kubernetes.io/name: axora
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # Adapter à votre StorageClass ("" = default, ou ebs-csi/gp3 sur AWS,
+  # standard sur GKE, managed-csi sur OVH/Scaleway…)
+  storageClassName: ""
+  resources:
+    requests:
+      storage: 10Gi

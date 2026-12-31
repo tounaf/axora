@@ -1,0 +1,29 @@
+# Ingress — adapter annotations à votre ingress controller
+# (nginx, traefik, alb, contour…). Exemple nginx + cert-manager :
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: axora
+  namespace: axora
+  labels:
+    app.kubernetes.io/name: axora
+  annotations:
+    # nginx.ingress.kubernetes.io/proxy-body-size: "20m"   # PJ fichiers
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx
+  # Décommenter avec cert-manager :
+  # tls:
+  #   - hosts: ["axora.example.com"]
+  #     secretName: axora-tls
+  rules:
+    - host: axora.example.com   # ← remplacer
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: axora-api
+                port:
+                  number: 80

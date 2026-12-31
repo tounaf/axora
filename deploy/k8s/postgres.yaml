@@ -1,0 +1,83 @@
+# OPTIONNEL — PostgreSQL managé par le cluster.
+# N'est PAS requis en mode SaaS : le control plane tourne sur SQLite
+# dans le PVC axora-data (compose.saas.yaml fait pareil). À n'activer que
+# si vous voulez CONTROL_PLANE_DATABASE_URL=postgresql+psycopg://...
+#
+# Si vous l'utilisez :
+#   1. Décommentez ce fichier
+#   2. kubectl apply -f deploy/k8s/postgres.yaml
+#   3. Créez la base : kubectl -n axora exec deploy/axora-postgres -- \
+#        psql -U axora -d axora_control -c '\l'   (POSTGRES_DB=axora_control auto)
+#   4. Mettez à jour configmap.yaml :
+#        CONTROL_PLANE_DATABASE_URL: "postgresql+psycopg://axora:PASS@axora-postgres.axora.svc:5432/axora_control"
+#   5. secret.yaml : POSTGRES_USER=axora, POSTGRES_PASSWORD=...
+#
+# Les bases MÉTIER des projets restent SQLite par tenant dans /app/data —
+# ce Postgres ne sert qu'au control plane.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: axora-postgres-data
+  namespace: axora
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: ""
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: axora-postgres
+  namespace: axora
+  labels:
+    app.kubernetes.io/name: axora-postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: axora-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: axora-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: axora-secrets, key: POSTGRES_USER } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: axora-secrets, key: POSTGRES_PASSWORD } }
+            - name: POSTGRES_DB
+              value: axora_control
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "axora"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: axora-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: axora-postgres
+  namespace: axora
+spec:
+  selector:
+    app.kubernetes.io/name: axora-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: axora
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - pvc.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  # - postgres.yaml        # optionnel — control plane Postgres
+  # secret.yaml est généré par scripts/deploy-k8s.sh (gitignoré)
+
+# images:
+#   - name: axora
+#     newName: registry.example.com/axora
+#     newTag: "1.0.0"

@@ -1,0 +1,21 @@
+# Variables non sensibles — les secrets vont dans secret.yaml (voir secret.example.yaml)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: axora-config
+  namespace: axora
+  labels:
+    app.kubernetes.io/name: axora
+data:
+  AUTH_REQUIRED: "true"
+  # Control plane : SQLite dans le PVC /app/data (control.db créé au boot).
+  # Alternative : postgresql+psycopg://user:pass@postgres.axora.svc:5432/axora
+  CONTROL_PLANE_DATABASE_URL: "sqlite+aiosqlite:////app/data/control.db"
+  PYTHONPATH: "/app/src"
+  # --- À adapter à votre déploiement ---
+  # LLM_PROVIDER: "gemini"           # groq|nvidia|gemini|openai|openai-compatible|ollama|mock
+  # LLM_MODEL: "gemini-2.0-flash"
+  # ADMIN_EMAILS: "admin@axora.mg"
+  # OAUTH_BASE_URL: "https://axora.mg"
+  # OAUTH_GOOGLE_CLIENT_ID: "..."
+  # FILE_STORAGE_PROVIDER: "local"    # ou "s3" (+ variables FILE_S3_*)
