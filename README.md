@@ -77,6 +77,31 @@ Le profil MySQL est réservé aux environnements qui ont renseigné `MYSQL_ROOT_
 docker compose --profile mysql up -d mysql
 ```
 
+### 3bis. Déploiement SaaS sur serveur (recommandé)
+
+Pour une installation de production, le script `scripts/deploy.sh` automatise tout :
+
+```bash
+git clone <repo> axora && cd axora
+./scripts/deploy.sh
+```
+
+Le script :
+1. vérifie Docker + Compose,
+2. génère `.env` avec des secrets aléatoires (`POSTGRES_PASSWORD`, `AUTH_SECRET_KEY`) si absent,
+3. crée `./data` — **tout le persistant y vit** : bases SQLite des projets, manifestes, fichiers joints, control plane (`control.db`),
+4. build et démarre `api` + `db` via `compose.yaml` + `compose.saas.yaml`,
+5. attend le healthcheck et affiche le récapitulatif.
+
+```bash
+./scripts/deploy.sh --update   # rebuild après git pull
+./scripts/deploy.sh --port 8080
+```
+
+Après le premier lancement, éditez `.env` : `ADMIN_EMAILS` (backoffice), `LLM_PROVIDER`/`LLM_API_KEY`, `OAUTH_*`, puis `docker compose -f compose.yaml -f compose.saas.yaml up -d`.
+
+**Sauvegarde** : `tar czf backup.tar.gz data/` — compte, billing, projets et fichiers sont tous dans `./data`.
+
 ---
 
 ## 🧪 Exécution des Tests
