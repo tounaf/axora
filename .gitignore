@@ -21,5 +21,6 @@ scolarite_manifest*.yaml
 model.yaml
 data/tenants/
 data/orgs/
+data/control.db
 axora_control.db
 deploy/k8s/secret.yaml
