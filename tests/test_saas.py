@@ -129,6 +129,54 @@ async def test_admin_bootstrap_and_management(control_db, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_admin_chat_tools(control_db, monkeypatch):
+    """Backoffice chat : outils admin_* réservés aux platform admins."""
+    from axora.admin.service import AdminService
+    from axora.admin import tools as admin_tools
+    from axora.orgs.tools import caller_account_id
+
+    session_factory, engine = control_db
+    auth = AuthService(session_factory, engine=engine)
+    billing = BillingService(session_factory, engine=engine)
+    admin_svc = AdminService(session_factory, engine=engine, auth=auth, billing=billing)
+
+    monkeypatch.setattr(admin_tools, "auth_service", auth)
+    monkeypatch.setattr(admin_tools, "admin_service", admin_svc)
+
+    admin_acc = await auth.signup("boss@axora.dev", "password123")
+    await auth.set_role(admin_acc.id, "admin")
+    client_acc = await auth.signup("client@example.com", "password123")
+
+    stats_tool = admin_tools.AdminStatsTool()
+    stats_tool.service = admin_svc
+    action_tool = admin_tools.AdminAccountActionTool()
+    action_tool.service = admin_svc
+
+    # Non-admin → FORBIDDEN sur lecture et écriture
+    caller_account_id.set(client_acc.id)
+    res = await stats_tool.execute({})
+    assert res.status == "error" and res.error_code == "FORBIDDEN"
+    res = await action_tool.execute({"action": "topup", "account": client_acc.email, "amount": 10})
+    assert res.status == "error" and res.error_code == "FORBIDDEN"
+
+    # Admin → stats OK + topup audité
+    caller_account_id.set(admin_acc.id)
+    res = await stats_tool.execute({})
+    assert res.status == "success" and res.data["accounts"]["total"] == 2
+    res = await action_tool.execute(
+        {"action": "topup", "account": "client@example.com", "amount": 250, "reason": "test"}
+    )
+    assert res.status == "success" and res.data["balance"] >= 250
+    history = await auth.audit_history()
+    assert history[0]["action"] == "account.topup"
+    assert history[0]["admin_email"] == "boss@axora.dev"
+
+    # self-disable refusé
+    res = await action_tool.execute({"action": "disable", "account": "boss@axora.dev"})
+    assert res.status == "error"
+
+
+@pytest.mark.asyncio
 async def test_billing_trial_and_debit(control_db, monkeypatch):
     monkeypatch.setattr("axora.billing.service.settings.TRIAL_CREDITS", 100)
     session_factory, engine = control_db

@@ -256,6 +256,13 @@ class TenantManager:
             tool_registry.register(ProjectManageTool())
             tool_registry.register(MemberManageTool())
 
+            # AX-22 — backoffice piloté par le chat : outils admin_*
+            # auto-contenus (chaque execute() revérifie role=admin du
+            # caller via ContextVar — safe sur runtime partagé).
+            from axora.admin.tools import ADMIN_TOOLS
+            for tool in ADMIN_TOOLS:
+                tool_registry.register(tool)
+
         agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())
 
         logger.info("Tenant runtime built for account %s project %s (db=%s)", account_id, project_id, db_url)

@@ -201,6 +201,16 @@ async def run_agent_loop(
             "status vocabulary via `evolve_schema` (allowed_values), not "
             "reassign tickets."
         )
+    if "admin_stats" in tool_names:
+        system_instruction += (
+            "\n- Backoffice tools (admin_stats, admin_accounts, "
+            "admin_account_action, admin_payments, admin_orgs, admin_audit) are "
+            "available to platform administrators for Axora platform management: "
+            "subscriber accounts, credits, plans, payments, orgs. Use them when "
+            "the user asks about subscribers, billing, revenue or platform "
+            "management. For write actions (topup, plan, disable, role), ALWAYS "
+            "confirm the target account and the action with the user first."
+        )
     if "list_attachments" in tool_names:
         system_instruction += (
             "\n- Files can be attached to business records: use `list_attachments` "
