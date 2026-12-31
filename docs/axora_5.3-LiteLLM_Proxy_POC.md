@@ -123,13 +123,41 @@ permettent de rapprocher spend ↔ compte Axora pour le backoffice.
   budgets LiteLLM (coût provider) — complémentaires, pas redondants.
   Un client peut épuiser ses crédits sans jamais toucher son budget $.
 
-## 7. Vers prod
+## 7. Sync automatique clé ↔ plan (implémenté)
+
+`AdminService.set_plan` (route `/admin/accounts/{id}/plan` **et** outil
+chat `admin_accounts set_plan` — même chemin) appelle
+`sync_tenant_litellm(account_id, plan)` après le changement de plan :
+
+```
+plan → budget (LITELLM_PLAN_BUDGETS_JSON)
+  ├─ budget défini (ex. pro=20$)
+  │    ├─ credential tenant existant → POST /key/update (max_budget)
+  │    └─ sinon → POST /key/generate + store llm_credentials
+  └─ pas de budget (trial / plan non listé)
+       └─ credential existant → POST /key/delete + delete credential
+          (retour au routing env partagé)
+```
+
+- **Config** : `LITELLM_PLAN_BUDGETS_JSON` (défaut `{"standard":10,
+  "pro":20}` USD/mois) + `LITELLM_KEY_BUDGET_DURATION` (`30d`).
+  JSON vide → sync désactivée ; gateway non configurée → `skipped`.
+- **Best-effort** : toute erreur gateway est loguée, le changement de
+  plan aboutit quand même — l'audit `account.plan` mentionne le résultat
+  (`litellm: provisioned|updated|revoked|noop|skipped|erreur`).
+- **Fichier** : `src/axora/llm/litellm_sync.py` + `update_key()` dans
+  `litellm_keys.py` ; tests `tests/test_litellm_sync.py` (6 tests).
+- **Limite connue** : le budget est **par plan**, pas par tenant — tous
+  les `pro` ont le même plafond $. Un override par tenant reste possible
+  via `PUT /admin/llm-credentials` ou le script de provisioning.
+
+## 8. Vers prod
 
 - [ ] Épingler version LiteLLM + tests de charge
 - [ ] Postgres mutualisé avec le control plane (schéma dédié) ou garder
       le postgres dédié — décision infra
-- [ ] Hook auto : à l'upgrade payant → `generate_key` + store
-      `llm_credentials` (remplacer le script manuel)
+- [x] Hook auto : à l'upgrade payant → `generate_key` + store
+      `llm_credentials` (§7)
 - [ ] Endpoint admin Axora `GET /admin/llm-spend` adossé à `spend_logs`
       pour le backoffice
 - [ ] Chiffrement des clés dans `llm_credentials` (aujourd'hui en clair

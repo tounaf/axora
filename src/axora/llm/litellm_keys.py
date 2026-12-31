@@ -107,6 +107,23 @@ class LiteLLMAdminClient:
         logger.info("LiteLLM key générée : alias=%s budget=%s", alias, max_budget)
         return data
 
+    async def update_key(
+        self,
+        key: str,
+        *,
+        max_budget: float | None = None,
+        budget_duration: str | None = None,
+    ) -> dict[str, Any]:
+        """Met à jour une virtual key existante (budget, durée…)."""
+        payload: dict[str, Any] = {"key": key}
+        if max_budget is not None:
+            payload["max_budget"] = max_budget
+        if budget_duration:
+            payload["budget_duration"] = budget_duration
+        data = await self._request("POST", "/key/update", payload)
+        logger.info("LiteLLM key mise à jour : budget=%s duration=%s", max_budget, budget_duration)
+        return data
+
     async def delete_key(self, key: str) -> bool:
         """Révoque une virtual key (suppression définitive)."""
         await self._request("POST", "/key/delete", {"keys": [key]})

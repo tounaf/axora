@@ -8,6 +8,7 @@ HTTP, tools pour le chat) — ce service suppose un admin légitime.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sqlalchemy import func, select
@@ -22,18 +23,21 @@ from axora.billing.models import ensure_billing_schema
 from axora.orgs.models import ensure_org_schema
 from axora.payments.models import ensure_payments_schema
 
+logger = logging.getLogger("axora.admin.service")
+
 
 class AdminError(Exception):
     """Erreur métier backoffice (compte introuvable, action interdite…)."""
 
 
 class AdminService:
-    def __init__(self, session_factory=ControlSessionLocal, engine=None, auth=None, billing=None, llm_creds=None) -> None:
+    def __init__(self, session_factory=ControlSessionLocal, engine=None, auth=None, billing=None, llm_creds=None, litellm_sync=None) -> None:
         self._session_factory = session_factory
         self._engine = engine
         self._auth = auth
         self._billing = billing
         self._llm_creds = llm_creds
+        self._litellm_sync = litellm_sync
 
     @property
     def _auth_service(self):
@@ -252,7 +256,18 @@ class AdminService:
     async def set_plan(self, admin: Account, account_ref: str, plan: str) -> dict[str, Any]:
         target = await self.find_account(account_ref)
         await self._billing_service.set_plan(target.id, plan)
-        await self._auth_service.audit(admin, "account.plan", "account", target.id, f"plan={plan}")
+        # AX-18 — synchro clé LiteLLM ↔ plan (best-effort, jamais bloquant)
+        litellm_note = ""
+        try:
+            sync_fn = self._litellm_sync
+            if sync_fn is None:
+                from axora.llm.litellm_sync import sync_tenant_litellm as sync_fn
+            sync = await sync_fn(target.id, plan, email=target.email)
+            litellm_note = f" | litellm: {sync['action']} ({sync['detail']})"
+        except Exception:  # noqa: BLE001
+            logger.warning("sync LiteLLM échouée pour %s", target.id, exc_info=True)
+            litellm_note = " | litellm: erreur (voir logs)"
+        await self._auth_service.audit(admin, "account.plan", "account", target.id, f"plan={plan}{litellm_note}")
         return {"account_id": target.id, "email": target.email, "plan": plan}
 
     async def set_disabled(self, admin: Account, account_ref: str, disabled: bool) -> dict[str, Any]:

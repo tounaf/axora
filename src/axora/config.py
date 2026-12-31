@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     # budgets, spend tracking). Vide = pas de gateway admin.
     LITELLM_BASE_URL: str = ""       # ex. http://litellm:4000 ou http://127.0.0.1:4000
     LITELLM_MASTER_KEY: str = ""     # clé admin pour /key/generate, /key/delete…
+    # Budgets LLM auto par plan (USD/mois) — provisionnés à l'upgrade.
+    # Plan absent ou budget 0/absent = pas de clé dédiée (fallback env).
+    # LITELLM_PLAN_BUDGETS_JSON={"standard":10.0,"pro":20.0}
+    LITELLM_PLAN_BUDGETS_JSON: str = '{"standard":10.0,"pro":20.0}'
+    LITELLM_KEY_BUDGET_DURATION: str = "30d"
 
     # Agent Loop Settings
     MAX_AGENT_ITERATIONS: int = 8
