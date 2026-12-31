@@ -46,9 +46,22 @@ usage_events_table = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# Limites par plan pilotées par le backoffice (max_projects, max_members…).
+# Une ligne = override admin ; absent → PLAN_LIMITS_JSON → défaut.
+# value = -1 signifie « illimité ».
+plan_limits_table = Table(
+    "plan_limits",
+    metadata,
+    Column("plan", String(30), primary_key=True),       # trial|standard|pro|default|…
+    Column("metric", String(40), primary_key=True),     # max_projects|max_members|…
+    Column("value", Integer, nullable=False),
+    Column("updated_by", String(36), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
 
 async def ensure_billing_schema(engine) -> None:
     """Create billing tables on the given async engine."""
     async with engine.begin() as conn:
-        for table in (subscriptions_table, credit_ledger_table, usage_events_table):
+        for table in (subscriptions_table, credit_ledger_table, usage_events_table, plan_limits_table):
             await conn.run_sync(lambda c, t=table: t.create(c, checkfirst=True))

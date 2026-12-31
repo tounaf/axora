@@ -16,10 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from axora.auth.service import Account, accounts_table
+from axora.billing.service import billing_service as _billing_service
 from axora.config import settings
 from axora.orgs.models import (
     ensure_org_schema,
@@ -112,9 +113,10 @@ def _slugify(name: str) -> str:
 
 
 class OrgService:
-    def __init__(self, session_factory=ControlSessionLocal, engine=None, tenants_root: Path | None = None) -> None:
+    def __init__(self, session_factory=ControlSessionLocal, engine=None, tenants_root: Path | None = None, billing=None) -> None:
         self._session_factory = session_factory
         self._engine = engine
+        self._billing = billing
         self._schema_ready = False
         self.tenants_root = tenants_root or Path("data/tenants")
         self.orgs_root = self.tenants_root.parent / "orgs"
@@ -390,12 +392,55 @@ class OrgService:
             org_id, org_role = member.org_id, member.org_role
             if org_role not in ("owner", "admin"):
                 raise ProjectAccessDenied("Seul un owner/admin peut créer un espace.")
+            await self._check_project_quota(session, org_id)
             project = await self._create_project_row(
                 session, org_id=org_id, name=name[:160], created_by=account_id,
             )
             await session.commit()
         logger.info("org: project %s '%s' created in org %s", project.id, project.name, org_id)
         return project
+
+    async def _check_project_quota(self, session, org_id: str) -> None:
+        """Quota d'espaces par plan — le payeur est le owner de l'org.
+
+        Plan résolu via la subscription de organizations.owner_account_id ;
+        limite via plan_limits (backoffice) → PLAN_LIMITS_JSON → illimité.
+        -1 = illimité. Erreur de lecture → fail-open (log warning).
+        """
+        billing = self._billing or _billing_service
+        try:
+            owner_id = (
+                await session.execute(
+                    select(organizations_table.c.owner_account_id).where(
+                        organizations_table.c.id == org_id
+                    )
+                )
+            ).scalar()
+            plan = None
+            if owner_id:
+                sub = await billing.subscription(owner_id)
+                plan = (sub or {}).get("plan")
+            limit = await billing.plan_limit(plan, "max_projects")
+            if limit is None or limit < 0:
+                return
+            count = (
+                await session.execute(
+                    select(func.count()).select_from(projects_table).where(
+                        projects_table.c.org_id == org_id,
+                        projects_table.c.status == "active",
+                    )
+                )
+            ).scalar() or 0
+            if count >= limit:
+                raise OrgError(
+                    f"Quota d'espaces atteint ({limit} max pour le plan "
+                    f"{(plan or 'default')}). Archivez un espace ou passez "
+                    "à un plan supérieur."
+                )
+        except OrgError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning("project quota check failed — création autorisée", exc_info=True)
 
     # ---------- project management helpers ----------
 

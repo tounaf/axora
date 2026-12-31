@@ -371,6 +371,70 @@ class AdminLlmCredentialsTool(_AdminTool):
             return _err(exc)
 
 
+class AdminPlanLimitsTool(_AdminTool):
+    """Gérer les quotas par plan (max_projects, max_members…)."""
+
+    @property
+    def name(self) -> str:
+        return "admin_plan_limits"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Platform admin only. Manage per-plan limits that override "
+            "PLAN_LIMITS_JSON: e.g. max_projects (espaces/projets qu'une org "
+            "peut créer), max_members. Actions: 'list' (overrides DB), "
+            "'set' (plan + metric + value, -1 = illimité), 'delete' "
+            "(retire l'override → retour à la config). Plans: trial|standard|"
+            "pro|default. Confirm the plan and new value with the user first."
+        )
+
+    @property
+    def parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "set", "delete"]},
+                "plan": {"type": "string", "description": "trial|standard|pro|default"},
+                "metric": {"type": "string", "description": "max_projects|max_members|…"},
+                "value": {"type": "integer", "description": "Limite (-1 = illimité). set uniquement."},
+            },
+            "required": ["action"],
+        }
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        admin = await self._caller()
+        if admin is None:
+            return _denied()
+        action = (arguments.get("action") or "").strip()
+        try:
+            if action == "list":
+                limits = await self.service.plan_limits_effective()
+                return ToolResult(status="success", data={"limits": limits, "count": len(limits)})
+            plan = (arguments.get("plan") or "").strip().lower()
+            metric = (arguments.get("metric") or "").strip()
+            if not plan or not metric:
+                return ToolResult(status="error", error_code="BAD_ARGS",
+                                  message="plan et metric requis pour set/delete.")
+            if action == "set":
+                value = arguments.get("value")
+                if value is None:
+                    return ToolResult(status="error", error_code="BAD_ARGS",
+                                      message="value requis pour set (-1 = illimité).")
+                data = await self.service.plan_limit_set(admin, plan, metric, int(value))
+            elif action == "delete":
+                data = await self.service.plan_limit_delete(admin, plan, metric)
+            else:
+                return ToolResult(status="error", error_code="BAD_ARGS", message=f"Action inconnue : {action}")
+            logger.info("Admin %s a exécuté plan_limits.%s sur %s:%s", admin.email, action, plan, metric)
+            return ToolResult(status="success", data=data)
+        except AdminError as exc:
+            return _err(exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("admin_plan_limits failed: %s", exc)
+            return _err(exc)
+
+
 ADMIN_TOOLS = [
     AdminStatsTool(),
     AdminAccountsTool(),
@@ -379,4 +443,5 @@ ADMIN_TOOLS = [
     AdminOrgsTool(),
     AdminAuditTool(),
     AdminLlmCredentialsTool(),
+    AdminPlanLimitsTool(),
 ]

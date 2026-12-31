@@ -7,16 +7,18 @@ append-only ledger entries with a frozen `balance_after`.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from axora.billing.models import (
     credit_ledger_table,
     ensure_billing_schema,
+    plan_limits_table,
     subscriptions_table,
     usage_events_table,
 )
@@ -235,6 +237,111 @@ class BillingService:
                 .values(plan=plan)
             )
             await session.commit()
+
+    # ---------- Limites par plan (backoffice) ----------
+
+    @staticmethod
+    def _json_limits() -> dict[str, dict[str, int]]:
+        try:
+            data = json.loads(settings.PLAN_LIMITS_JSON or "{}")
+            return data if isinstance(data, dict) else {}
+        except json.JSONDecodeError:
+            logger.error("PLAN_LIMITS_JSON invalide — quotas désactivés")
+            return {}
+
+    async def plan_limit(self, plan: str | None, metric: str) -> int | None:
+        """Limite effective pour (plan, metric).
+
+        Priorité : table plan_limits (override backoffice) →
+        PLAN_LIMITS_JSON → None (pas de limite).
+        Retourne -1 pour « illimité ».
+        """
+        plan_key = (plan or "default").lower()
+        try:
+            await self._ensure()
+            async with self._session_factory() as session:
+                for p in (plan_key, "default"):
+                    row = (
+                        await session.execute(
+                            select(plan_limits_table.c.value).where(
+                                plan_limits_table.c.plan == p,
+                                plan_limits_table.c.metric == metric,
+                            )
+                        )
+                    ).scalar()
+                    if row is not None:
+                        return int(row)
+        except Exception:  # noqa: BLE001 — jamais bloquant pour une lecture de quota
+            logger.warning("plan_limit: lecture DB impossible, fallback JSON", exc_info=True)
+        limits = self._json_limits()
+        for p in (plan_key, "default"):
+            value = (limits.get(p) or {}).get(metric)
+            if value is not None:
+                return int(value)
+        return None
+
+    async def list_plan_limits(self) -> list[dict[str, Any]]:
+        await self._ensure()
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(plan_limits_table).order_by(
+                        plan_limits_table.c.plan, plan_limits_table.c.metric
+                    )
+                )
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    async def set_plan_limit(
+        self, plan: str, metric: str, value: int, actor_id: str | None = None
+    ) -> dict[str, Any]:
+        """Upsert une limite de plan. value=-1 → illimité."""
+        plan = (plan or "").strip().lower() or "default"
+        metric = (metric or "").strip()
+        if not metric:
+            raise ValueError("metric requis.")
+        await self._ensure()
+        now = datetime.now(timezone.utc)
+        async with self._session_factory() as session:
+            existing = (
+                await session.execute(
+                    select(plan_limits_table.c.plan).where(
+                        plan_limits_table.c.plan == plan,
+                        plan_limits_table.c.metric == metric,
+                    )
+                )
+            ).first()
+            if existing:
+                await session.execute(
+                    plan_limits_table.update()
+                    .where(
+                        plan_limits_table.c.plan == plan,
+                        plan_limits_table.c.metric == metric,
+                    )
+                    .values(value=int(value), updated_by=actor_id, updated_at=now)
+                )
+            else:
+                await session.execute(
+                    plan_limits_table.insert().values(
+                        plan=plan, metric=metric, value=int(value),
+                        updated_by=actor_id, updated_at=now,
+                    )
+                )
+            await session.commit()
+        return {"plan": plan, "metric": metric, "value": int(value)}
+
+    async def delete_plan_limit(self, plan: str, metric: str) -> bool:
+        """Supprime un override → retour au PLAN_LIMITS_JSON."""
+        await self._ensure()
+        async with self._session_factory() as session:
+            result = await session.execute(
+                delete(plan_limits_table).where(
+                    plan_limits_table.c.plan == (plan or "").lower(),
+                    plan_limits_table.c.metric == metric,
+                )
+            )
+            await session.commit()
+            return (result.rowcount or 0) > 0
 
 
 billing_service = BillingService()

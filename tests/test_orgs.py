@@ -5,6 +5,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from axora.auth.service import AuthService, Account, accounts_table
+from axora.billing.service import BillingService
 from axora.orgs.models import (
     ensure_org_schema,
     organization_members_table,
@@ -29,15 +30,24 @@ async def control_db(tmp_path):
     await engine.dispose()
 
 
-def make_orgs(session_factory, engine, tmp_path):
+async def make_orgs(session_factory, engine, tmp_path, billing=None):
+    """OrgService de test avec billing injecté — quota illimité par défaut
+    pour ne pas casser les tests multi-projets existants."""
+    if billing is None:
+        billing = BillingService(session_factory=session_factory, engine=engine)
+        await billing.set_plan_limit("default", "max_projects", -1)
     return OrgService(session_factory=session_factory, engine=engine,
-                      tenants_root=tmp_path / "tenants")
+                      tenants_root=tmp_path / "tenants", billing=billing)
+
+
+def make_billing(session_factory, engine):
+    return BillingService(session_factory=session_factory, engine=engine)
 
 
 @pytest.mark.asyncio
 async def test_personal_org_migration_idempotent(control_db, tmp_path):
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     account = await auth.signup("solo@test.dev", "password123", "Solo")
 
@@ -67,7 +77,7 @@ async def test_organizations_owner_unique_constraint(control_db, tmp_path):
     from sqlalchemy.exc import IntegrityError
 
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     account = await auth.signup("dup@test.dev", "password123", "Dup")
     await orgs.ensure_personal_org(account)
@@ -88,7 +98,7 @@ async def test_organizations_owner_unique_constraint(control_db, tmp_path):
 @pytest.mark.asyncio
 async def test_create_project_and_access_control(control_db, tmp_path):
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("owner@test.dev", "password123", "Owner")
     member = await auth.signup("member@test.dev", "password123", "Member")
@@ -114,7 +124,7 @@ async def test_create_project_and_access_control(control_db, tmp_path):
 async def test_member_without_assignment_denied(control_db, tmp_path):
     """Un membre d'org sans assignation projet ne voit rien (secure default)."""
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("o2@test.dev", "password123", "O2")
     member = await auth.signup("m2@test.dev", "password123", "M2")
@@ -154,7 +164,7 @@ async def test_member_without_assignment_denied(control_db, tmp_path):
 async def test_viewer_runtime_has_no_write_tools(control_db, tmp_path):
     """Le viewer obtient un runtime SANS outils d'écriture — structurel."""
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("o3@test.dev", "password123", "O3")
     viewer_acc = await auth.signup("v3@test.dev", "password123", "V3")
@@ -199,7 +209,7 @@ async def test_viewer_runtime_has_no_write_tools(control_db, tmp_path):
 async def test_member_management_end_to_end(control_db, tmp_path):
     """add_member / set_project_role / remove_member via OrgService."""
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("own@test.dev", "password123", "Own")
     member = await auth.signup("mem@test.dev", "password123", "Mem")
@@ -241,7 +251,7 @@ async def test_member_management_end_to_end(control_db, tmp_path):
 @pytest.mark.asyncio
 async def test_list_members_scoped_to_org(control_db, tmp_path):
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("lo@test.dev", "password123", "LO")
     member = await auth.signup("lm@test.dev", "password123", "LM")
@@ -267,7 +277,7 @@ async def test_list_members_scoped_to_org(control_db, tmp_path):
 async def test_invite_acceptance_at_login(control_db, tmp_path):
     """Un email inconnu → org_invites pending ; acceptée au login du nouveau compte."""
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("inv-owner@test.dev", "password123", "InvOwner")
     await orgs.ensure_personal_org(owner)
@@ -302,7 +312,7 @@ async def test_org_chat_tools(control_db, tmp_path):
     )
 
     session_factory, engine = control_db
-    orgs = make_orgs(session_factory, engine, tmp_path)
+    orgs = await make_orgs(session_factory, engine, tmp_path)
     auth = AuthService(session_factory, engine=engine)
     owner = await auth.signup("tool-owner@test.dev", "password123", "ToolOwner")
     member = await auth.signup("tool-mem@test.dev", "password123", "ToolMem")
@@ -363,3 +373,104 @@ async def test_org_chat_tools(control_db, tmp_path):
             await orgs.resolve_project(member.id, support_id)
     finally:
         caller_account_id.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_project_quota_enforced_per_plan(control_db, tmp_path):
+    """Quota max_projects : plan trial=1 → 2e espace refusé, archive libère."""
+    from axora.orgs.service import OrgError
+
+    session_factory, engine = control_db
+    billing = make_billing(session_factory, engine)
+    orgs = await make_orgs(session_factory, engine, tmp_path, billing=billing)
+    auth = AuthService(session_factory, engine=engine)
+    owner = await auth.signup("quota@test.dev", "password123", "Quota")
+    await billing.ensure_trial(owner.id)
+
+    await orgs.ensure_personal_org(owner)  # crée "Espace principal" (1 projet actif)
+
+    # Quota=1 déjà atteint par l'espace perso → création refusée
+    await billing.set_plan_limit("trial", "max_projects", 1)
+    with pytest.raises(OrgError, match="Quota d'espaces"):
+        await orgs.create_project(owner.id, "Deuxième")
+
+    # Quota relevé à 2 → création OK ; redescendu à 1 → bloqué à nouveau
+    # (grandfathering : les 2 espaces existants ne sont pas supprimés)
+    await billing.set_plan_limit("trial", "max_projects", 2)
+    second = await orgs.create_project(owner.id, "Deuxième")
+    await billing.set_plan_limit("trial", "max_projects", 1)
+    with pytest.raises(OrgError, match="Quota d'espaces"):
+        await orgs.create_project(owner.id, "Troisième")
+
+    # Avec quota=2 et 2 espaces actifs, archiver l'un libère la place
+    await billing.set_plan_limit("trial", "max_projects", 2)
+    await orgs.archive_project(owner.id, second.id)
+    third = await orgs.create_project(owner.id, "Troisième")
+    assert third.name == "Troisième"
+
+
+@pytest.mark.asyncio
+async def test_project_quota_unlimited_and_fallback(control_db, tmp_path):
+    """-1 = illimité ; sans override DB, PLAN_LIMITS_JSON fait foi."""
+    from axora.orgs.service import OrgError
+
+    session_factory, engine = control_db
+    billing = make_billing(session_factory, engine)
+    orgs = await make_orgs(session_factory, engine, tmp_path, billing=billing)
+    auth = AuthService(session_factory, engine=engine)
+
+    # Plan pro illimité via override backoffice
+    owner = await auth.signup("pro@test.dev", "password123", "Pro")
+    await billing.ensure_trial(owner.id)
+    await billing.set_plan(owner.id, "pro")
+    await billing.set_plan_limit("pro", "max_projects", -1)
+    await orgs.ensure_personal_org(owner)
+    await orgs.create_project(owner.id, "A")
+    await orgs.create_project(owner.id, "B")
+    await orgs.create_project(owner.id, "C")
+
+    # Sans subscription → plan "default" → PLAN_LIMITS_JSON = 1 → bloqué
+    free = await auth.signup("free@test.dev", "password123", "Free")
+    await orgs.ensure_personal_org(free)
+    with pytest.raises(OrgError, match="Quota d'espaces"):
+        await orgs.create_project(free.id, "X")
+
+
+@pytest.mark.asyncio
+async def test_billing_plan_limit_crud(control_db):
+    """set/list/delete plan_limit : upsert, override > JSON, suppression → fallback."""
+    session_factory, engine = control_db
+    billing = make_billing(session_factory, engine)
+
+    # Fallback JSON : default.max_projects = 1 (PLAN_LIMITS_JSON)
+    assert await billing.plan_limit("trial", "max_projects") == 1
+    assert await billing.plan_limit("inconnu", "max_projects") == 1  # default
+    assert await billing.plan_limit("pro", "metrique_inconnue") is None
+
+    # Override DB prime sur le JSON
+    await billing.set_plan_limit("trial", "max_projects", 5)
+    assert await billing.plan_limit("trial", "max_projects") == 5
+    # plan sans override → retombe sur "default" DB ou JSON
+    await billing.set_plan_limit("default", "max_projects", 2)
+    assert await billing.plan_limit("trial", "max_projects") == 5
+    assert await billing.plan_limit("standard", "max_projects") == 2
+
+    # -1 illimité
+    await billing.set_plan_limit("pro", "max_projects", -1)
+    assert await billing.plan_limit("pro", "max_projects") == -1
+
+    # list + delete → retour à la chaîne de fallback
+    limits = await billing.list_plan_limits()
+    assert any(
+        r["plan"] == "trial" and r["metric"] == "max_projects" and r["value"] == 5
+        for r in limits
+    )
+
+    await billing.delete_plan_limit("trial", "max_projects")
+    # plus d'override trial → retombe sur l'override "default" (=2)
+    assert await billing.plan_limit("trial", "max_projects") == 2
+    await billing.delete_plan_limit("default", "max_projects")
+    assert await billing.plan_limit("trial", "max_projects") == 1  # JSON
+
+    with pytest.raises(ValueError):
+        await billing.set_plan_limit("trial", "", 3)

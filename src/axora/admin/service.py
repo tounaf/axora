@@ -324,5 +324,35 @@ class AdminService:
             )
         return {"deleted": deleted}
 
+    # ---------- Limites par plan (quotas backoffice) ----------
+
+    async def plan_limits_effective(self) -> list[dict[str, Any]]:
+        """Overrides DB + fallback JSON effectif pour information."""
+        overrides = await self._billing_service.list_plan_limits()
+        return overrides
+
+    async def plan_limit_set(
+        self, admin: Account, plan: str, metric: str, value: int
+    ) -> dict[str, Any]:
+        try:
+            result = await self._billing_service.set_plan_limit(
+                plan, metric, value, actor_id=admin.id
+            )
+        except ValueError as exc:
+            raise AdminError(str(exc))
+        await self._auth_service.audit(
+            admin, "plan_limit.set", "plan_limit",
+            f"{result['plan']}:{result['metric']}", f"value={result['value']}",
+        )
+        return result
+
+    async def plan_limit_delete(self, admin: Account, plan: str, metric: str) -> dict[str, Any]:
+        deleted = await self._billing_service.delete_plan_limit(plan, metric)
+        if deleted:
+            await self._auth_service.audit(
+                admin, "plan_limit.delete", "plan_limit", f"{plan}:{metric}",
+            )
+        return {"deleted": deleted}
+
 
 admin_service = AdminService()

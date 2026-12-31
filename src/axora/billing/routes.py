@@ -52,6 +52,12 @@ class LlmCredentialRequest(BaseModel):
     model: str | None = Field(default=None, max_length=120)
 
 
+class PlanLimitRequest(BaseModel):
+    plan: str = Field(min_length=1, max_length=30)
+    metric: str = Field(min_length=1, max_length=40)
+    value: int = Field(ge=-1, description="-1 = illimité")
+
+
 @router.get("/account/summary", response_model=AccountSummary)
 async def account_summary(account: Account = Depends(current_account)) -> AccountSummary:
     await billing_service.ensure_trial(account.id)
@@ -217,3 +223,34 @@ async def admin_llm_credential_delete(
     admin: Account = Depends(require_admin),
 ) -> dict[str, Any]:
     return await admin_service.llm_credential_delete(admin, scope, scope_key, provider)
+
+
+# ---------- Admin : limites par plan (quotas) ----------
+
+@router.get("/admin/plan-limits")
+async def admin_plan_limits(admin: Account = Depends(require_admin)) -> dict[str, Any]:
+    """Overrides backoffice (table plan_limits) — les quotas effectifs
+    tombent sur PLAN_LIMITS_JSON quand aucune ligne n'existe."""
+    return {"limits": await admin_service.plan_limits_effective()}
+
+
+@router.put("/admin/plan-limits")
+async def admin_plan_limit_set(
+    payload: PlanLimitRequest,
+    admin: Account = Depends(require_admin),
+) -> dict[str, Any]:
+    try:
+        return await admin_service.plan_limit_set(
+            admin, payload.plan, payload.metric, payload.value
+        )
+    except AdminError as exc:
+        raise _admin_error(exc)
+
+
+@router.delete("/admin/plan-limits/{plan}/{metric}")
+async def admin_plan_limit_delete(
+    plan: str,
+    metric: str,
+    admin: Account = Depends(require_admin),
+) -> dict[str, Any]:
+    return await admin_service.plan_limit_delete(admin, plan, metric)

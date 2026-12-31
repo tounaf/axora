@@ -98,6 +98,17 @@ class Settings(BaseSettings):
     # l'agent s'arrête proprement quand le solde est insuffisant.
     CREDITS_PER_ITERATION: int = 0
 
+    # Limites par plan (JSON) — surcoucheables par le backoffice
+    # (table plan_limits, PUT /admin/plan-limits). -1 = illimité.
+    # PLAN_LIMITS_JSON={"default":{"max_projects":1},"trial":{"max_projects":1},
+    #                   "standard":{"max_projects":3},"pro":{"max_projects":10}}
+    PLAN_LIMITS_JSON: str = (
+        '{"default":{"max_projects":1},'
+        '"trial":{"max_projects":1},'
+        '"standard":{"max_projects":3},'
+        '"pro":{"max_projects":10}}'
+    )
+
     # AX-13 — Historique des conversations : fenêtre bornée pour le LLM
     # (coût constant quel que soit la longueur) + compaction en résumé.
     AGENT_HISTORY_WINDOW: int = 20          # messages verbatim max dans le prompt
