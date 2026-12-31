@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     ADMIN_EMAILS: str = ""
     # Coût en crédits par message utilisateur traité par l'agent.
     CREDITS_PER_MESSAGE: int = 1
+    # Facturation à l'itération LLM (0 = désactivé → flat CREDITS_PER_MESSAGE).
+    # Si > 0 : chaque appel LLM de la boucle agent débite ce montant ;
+    # l'agent s'arrête proprement quand le solde est insuffisant.
+    CREDITS_PER_ITERATION: int = 0
 
     # AX-13 — Historique des conversations : fenêtre bornée pour le LLM
     # (coût constant quel que soit la longueur) + compaction en résumé.

@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from axora.agent.context import (
@@ -159,6 +160,7 @@ class AgentRuntime:
         known_entities: list[str] | None = None,
         inherit_session_state: bool = False,
         history_prefix: str | None = None,
+        credit_gate: Callable[[], Awaitable[str | None]] | None = None,
     ) -> AgentRunResult:
         """Processes an intent and returns its request-local context for channel adapters.
 
@@ -187,6 +189,7 @@ class AgentRuntime:
             max_iterations=max_iterations,
             context=ctx,
             progress_callback=progress_callback,
+            credit_gate=credit_gate,
         )
         self._last_context = ctx
         unverified = find_unverified_numbers(res, ctx, user_message)

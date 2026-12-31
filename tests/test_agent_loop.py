@@ -308,3 +308,61 @@ async def test_runtime_without_inherit_has_no_session_context(tool_registry):
 
     await runtime.process_intent("question sans rapport")
     assert "Conversation Context" not in adapter.prompts[0]
+
+
+# --- Facturation à l'itération (credit_gate) ---
+
+
+@pytest.mark.asyncio
+async def test_credit_gate_called_once_per_llm_iteration(tool_registry):
+    mock_llm = MockLLMAdapter([
+        AgentDecision(type="call_tool", tool_call=ToolCall(name="discover_model", arguments={"concept": "Membre"})),
+        AgentDecision(type="final_answer", content="Terminé."),
+    ])
+    gate_calls = 0
+
+    async def gate():
+        nonlocal gate_calls
+        gate_calls += 1
+        return None
+
+    response = await run_agent_loop("Test", mock_llm, tool_registry, credit_gate=gate)
+
+    assert response == "Terminé."
+    assert gate_calls == 2  # un débit avant chaque appel LLM
+
+
+@pytest.mark.asyncio
+async def test_credit_gate_stops_loop_on_insufficient_credits(tool_registry):
+    mock_llm = MockLLMAdapter([
+        AgentDecision(type="call_tool", tool_call=ToolCall(name="discover_model", arguments={"concept": "Membre"})),
+        AgentDecision(type="final_answer", content="Ne devrait pas être atteint."),
+    ])
+    gate_calls = 0
+
+    async def gate():
+        nonlocal gate_calls
+        gate_calls += 1
+        if gate_calls == 1:
+            return None
+        return "Crédits épuisés : rechargez votre compte."
+
+    events = []
+    response = await run_agent_loop(
+        "Test", mock_llm, tool_registry,
+        credit_gate=gate, progress_callback=events.append,
+    )
+
+    assert response == "Crédits épuisés : rechargez votre compte."
+    assert gate_calls == 2
+    # Un seul appel LLM réel : la 2e itération a été bloquée avant decide
+    assert mock_llm._call_count == 1
+    assert events[-1].phase == "response"
+    assert events[-1].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_credit_gate_none_keeps_legacy_behavior(tool_registry):
+    mock_llm = MockLLMAdapter([AgentDecision(type="final_answer", content="OK.")])
+    response = await run_agent_loop("Test", mock_llm, tool_registry, credit_gate=None)
+    assert response == "OK."

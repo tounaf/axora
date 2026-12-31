@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 from axora.agent.context import AgentContext
 from axora.config import settings
@@ -27,6 +28,9 @@ async def run_agent_loop(
     max_iterations: int | None = None,
     context: AgentContext | None = None,
     progress_callback: ProgressCallback | None = None,
+    # Facturation à l'itération : appelé avant chaque appel LLM.
+    # Retourne None si le débit passe, ou un message d'arrêt (solde épuisé).
+    credit_gate: Callable[[], Awaitable[str | None]] | None = None,
 ) -> str:
     """Executes the bounded Agent loop.
 
@@ -220,6 +224,20 @@ async def run_agent_loop(
         )
 
     for iteration in range(1, limit + 1):
+        if credit_gate is not None:
+            stop_reason = await credit_gate()
+            if stop_reason:
+                publish_progress(
+                    progress_callback,
+                    event_type="completed",
+                    phase="response",
+                    status="completed",
+                    message=stop_reason,
+                    iteration=iteration,
+                    max_iterations=limit,
+                )
+                return stop_reason
+
         prompt = context.build_prompt()
         logger.info(f"Agent Loop Iteration {iteration}/{limit}")
         publish_progress(

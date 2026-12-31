@@ -265,6 +265,29 @@ async def _process_chat_message(
         p for p in (window.summary, attachments_prefix) if p
     ) or None
 
+    # Facturation à l'itération : chaque appel LLM de la boucle agent est
+    # prépayé via credit_gate ; l'agent s'arrête proprement si le solde
+    # devient insuffisant en cours de traitement.
+    iteration_billing = bool(owner_id) and settings.CREDITS_PER_ITERATION > 0
+    iterations_billed = 0
+    credit_gate = None
+    if iteration_billing:
+        async def credit_gate() -> str | None:
+            nonlocal iterations_billed
+            try:
+                await billing_service.debit(
+                    owner_id, settings.CREDITS_PER_ITERATION,
+                    reason="usage", ref_id=meta.id,
+                )
+            except InsufficientCredits as exc:
+                return (
+                    "Crédits épuisés : il reste "
+                    f"{exc.balance} crédit(s) et cette étape en coûte "
+                    f"{exc.required}. Rechargez vos crédits pour poursuivre."
+                )
+            iterations_billed += 1
+            return None
+
     run_result = await agent_runtime.process_intent_with_context(
         user_message=request.message,
         history=window.messages,
@@ -272,6 +295,7 @@ async def _process_chat_message(
         progress_callback=progress_callback,
         context_entity=meta.context_entity,
         known_entities=list(meta.known_entities),
+        credit_gate=credit_gate,
     )
 
     view = _extract_view(run_result.context, view_registry)
@@ -294,7 +318,8 @@ async def _process_chat_message(
 
     if owner_id:
         try:
-            await billing_service.debit(owner_id, settings.CREDITS_PER_MESSAGE, reason="usage", ref_id=meta.id)
+            if not iteration_billing:
+                await billing_service.debit(owner_id, settings.CREDITS_PER_MESSAGE, reason="usage", ref_id=meta.id)
         except InsufficientCredits:
             pass  # solde contrôlé en amont ; on trace quand même l'usage
         try:
@@ -302,8 +327,11 @@ async def _process_chat_message(
                 account_id=owner_id,
                 conversation_id=meta.id,
                 model=getattr(agent_runtime.llm_adapter, "model_name", None),
-                iterations=None,
-                credits_charged=settings.CREDITS_PER_MESSAGE,
+                iterations=iterations_billed if iteration_billing else None,
+                credits_charged=(
+                    iterations_billed * settings.CREDITS_PER_ITERATION
+                    if iteration_billing else settings.CREDITS_PER_MESSAGE
+                ),
             )
         except Exception:
             logger.warning("billing: record_usage failed", exc_info=True)
@@ -328,14 +356,15 @@ async def process_chat_message(request: ChatRequest, http_request: Request) -> C
     try:
         runtime, owner_id = await _resolve_runtime(http_request, project_id=request.project_id)
         if owner_id:
+            required = settings.CREDITS_PER_ITERATION or settings.CREDITS_PER_MESSAGE
             balance = await billing_service.balance(owner_id)
-            if balance < settings.CREDITS_PER_MESSAGE:
+            if balance < required:
                 raise HTTPException(
                     status_code=402,
                     detail={
                         "code": "INSUFFICIENT_CREDITS",
                         "balance": balance,
-                        "required": settings.CREDITS_PER_MESSAGE,
+                        "required": required,
                         "message": "Crédits épuisés — rechargez votre compte pour continuer.",
                     },
                 )
@@ -355,8 +384,9 @@ async def stream_chat_message(request: ChatRequest, http_request: Request) -> St
     """Streams safe progress events and the final chat result as server-sent events."""
     runtime, owner_id = await _resolve_runtime(http_request, project_id=request.project_id)
     if owner_id:
+        required = settings.CREDITS_PER_ITERATION or settings.CREDITS_PER_MESSAGE
         balance = await billing_service.balance(owner_id)
-        if balance < settings.CREDITS_PER_MESSAGE:
+        if balance < required:
             async def _denied():
                 yield f"event: error\ndata: {json.dumps({'message': 'Crédits épuisés — rechargez votre compte.', 'code': 'INSUFFICIENT_CREDITS'})}\n\n"
             return StreamingResponse(_denied(), media_type="text/event-stream")
