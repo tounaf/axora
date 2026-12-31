@@ -1,0 +1,136 @@
+name: Axora Continuous Delivery (CD)
+
+# Déclencheurs :
+#   - push sur main        → image :latest + sha-<court>
+#   - tag v*.*.*           → image :<tag> + :latest (release)
+#   - workflow_dispatch    → build + push seulement (pas de deploy)
+#
+# Le job deploy-k8s ne tourne QUE si la variable de repo
+# K8S_DEPLOY_ENABLED=true ET que les secrets KUBECONFIG +
+# K8S_NAMESPACE soient définis (Settings → Secrets and variables).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Déployer aussi sur le cluster K8s"
+        type: boolean
+        default: false
+
+env:
+  IMAGE_NAME: ghcr.io/tounaf/axora
+
+jobs:
+  build-push:
+    name: Build & push image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Image metadata
+        id: meta
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="sha-${SHA}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tags<<EOF" >> "$GITHUB_OUTPUT"
+          echo "${IMAGE_NAME}:${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "${IMAGE_NAME}:latest" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-k8s:
+    name: Deploy to Kubernetes
+    needs: build-push
+    runs-on: ubuntu-latest
+    # Déploiement uniquement si explicitement activé côté repo :
+    # Settings → Variables → K8S_DEPLOY_ENABLED = true
+    if: >-
+      vars.K8S_DEPLOY_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/main' ||
+       startsWith(github.ref, 'refs/tags/v') ||
+       inputs.deploy == true)
+
+    steps:
+      - name: Checkout (manifests)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy/k8s
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "latest"
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p "$HOME/.kube"
+          echo "${{ secrets.KUBECONFIG }}" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Apply manifests (namespace, configmap, pvc, service, ingress)
+        run: |
+          kubectl apply -f deploy/k8s/namespace.yaml
+          kubectl apply -f deploy/k8s/configmap.yaml
+          kubectl apply -f deploy/k8s/pvc.yaml
+          kubectl apply -f deploy/k8s/service.yaml
+          kubectl apply -f deploy/k8s/ingress.yaml
+          # secret.yaml n'est PAS géré par la CI — créé une fois manuellement :
+          # kubectl -n axora create secret generic axora-secrets \
+          #   --from-literal=AUTH_SECRET_KEY=... [--from-literal=LLM_API_KEY=...]
+
+      - name: Deploy new image
+        run: |
+          kubectl -n axora set image \
+            deploy/axora-api api=${{ env.IMAGE_NAME }}:${{ needs.build-push.outputs.image_tag }}
+          kubectl -n axora rollout status deploy/axora-api --timeout=300s
+
+      - name: Smoke test
+        run: |
+          # Via port-forward temporaire — vérifie que l'API répond
+          kubectl -n axora port-forward svc/axora-api 18000:80 &
+          PF_PID=$!
+          trap "kill $PF_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18000/health/ready; then
+              echo "✅ Axora healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ Healthcheck failed" >&2
+          kubectl -n axora logs deploy/axora-api --tail=50 >&2
+          exit 1
