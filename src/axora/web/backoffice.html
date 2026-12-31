@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Axora — Backoffice</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space_Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#07070c;--panel:#0d0d15;--line:rgba(255,255,255,.08)}
+  body{background:var(--bg);color:#e7e7ef;font-family:'Inter',system-ui,sans-serif}
+  .font-display{font-family:'Space Grotesk','Inter',sans-serif}
+  .orb{position:absolute;border-radius:9999px;filter:blur(100px);opacity:.4}
+  .glass{background:linear-gradient(160deg,rgba(255,255,255,.055),rgba(255,255,255,.015));border:1px solid var(--line);backdrop-filter:blur(14px)}
+  .grad-text{background:linear-gradient(100deg,#a5b4fc,#67e8f9,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .btn-primary{background:linear-gradient(100deg,#6366f1,#8b5cf6 55%,#22d3ee)}
+  table{width:100%;border-collapse:collapse;font-size:.82rem}
+  th{text-align:left;color:#64748b;font-weight:500;padding:.6rem .8rem;border-bottom:1px solid var(--line);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+  td{padding:.6rem .8rem;border-bottom:1px solid rgba(255,255,255,.04);color:#cbd5e1;vertical-align:top}
+  tr.clickable{cursor:pointer}
+  tr.clickable:hover td{background:rgba(255,255,255,.03)}
+  .badge{font-size:.68rem;font-weight:600;padding:.2rem .6rem;border-radius:99px;white-space:nowrap}
+  .tab{padding:.55rem 1rem;border-radius:.7rem;font-size:.85rem;color:#94a3b8;cursor:pointer;transition:all .15s;border:1px solid transparent}
+  .tab:hover{color:#e2e8f0}
+  .tab.active{color:#fff;background:rgba(99,102,241,.18);border-color:rgba(129,140,248,.35)}
+  input,select{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:.6rem;padding:.45rem .7rem;font-size:.85rem;color:#e2e8f0;outline:none}
+  input:focus,select:focus{border-color:#6366f1}
+  .btn-sm{font-size:.75rem;font-weight:600;padding:.35rem .8rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.15);color:#cbd5e1;transition:all .15s;cursor:pointer}
+  .btn-sm:hover{background:rgba(255,255,255,.08);color:#fff}
+  .btn-danger{border-color:rgba(244,63,94,.4);color:#fda4af}
+  .btn-danger:hover{background:rgba(244,63,94,.15)}
+  .btn-ok{border-color:rgba(52,211,153,.4);color:#6ee7b7}
+  .btn-ok:hover{background:rgba(52,211,153,.15)}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);z-index:50;display:flex;align-items:center;justify-content:center;padding:1rem}
+  .modal{max-width:46rem;width:100%;max-height:88vh;overflow-y:auto}
+  .toast{position:fixed;bottom:1.5rem;right:1.5rem;z-index:60;padding:.8rem 1.2rem;border-radius:.8rem;font-size:.85rem;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+</style>
+</head>
+<body class="min-h-screen antialiased relative">
+<div class="orb w-[500px] h-[500px] -top-40 -right-40" style="background:radial-gradient(circle,#6366f1,transparent 65%)"></div>
+<div class="orb w-[400px] h-[400px] bottom-0 -left-40" style="background:radial-gradient(circle,#22d3ee,transparent 65%)"></div>
+
+<!-- NAV -->
+<nav class="relative z-10 max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+  <a href="/" class="flex items-center gap-2.5">
+    <span class="w-8 h-8 rounded-xl grid place-items-center font-display font-bold text-white text-sm" style="background:linear-gradient(135deg,#6366f1,#22d3ee)">A</span>
+    <span class="font-display font-bold text-lg">AXORA</span>
+    <span class="badge bg-rose-500/20 text-rose-300 border border-rose-400/30 ml-2">BACKOFFICE</span>
+  </a>
+  <div class="flex items-center gap-4 text-sm">
+    <a href="/ui" class="text-slate-300 hover:text-white transition">Assistant</a>
+    <a href="/account" class="text-slate-300 hover:text-white transition">Mon compte</a>
+    <button onclick="logout()" class="border border-white/10 text-slate-300 hover:text-white px-4 py-2 rounded-xl transition">Déconnexion</button>
+  </div>
+</nav>
+
+<main class="relative z-10 max-w-7xl mx-auto px-6 py-8">
+  <div id="loading" class="text-center text-slate-400 py-24">Chargement…</div>
+  <div id="denied" class="hidden text-center py-24">
+    <div class="font-display text-5xl mb-4 text-slate-500">⌾</div>
+    <h1 class="font-display text-2xl font-bold">Accès réservé</h1>
+    <p class="text-slate-400 mt-2">Ce backoffice est réservé aux administrateurs de la plateforme.</p>
+    <a href="/ui" class="btn-primary inline-block mt-6 text-white font-semibold px-6 py-3 rounded-xl">Retour à l'assistant</a>
+  </div>
+
+  <div id="content" class="hidden space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 class="font-display text-3xl font-bold">Backoffice <span class="grad-text">Axora</span></h1>
+        <p class="text-slate-400 text-sm mt-1">Plateforme — comptes, abonnements, paiements, quotas, audit.</p>
+      </div>
+      <button onclick="loadAll()" class="btn-sm">↻ Actualiser</button>
+    </div>
+
+    <!-- STATS -->
+    <div id="statsGrid" class="grid grid-cols-2 md:grid-cols-4 gap-4"></div>
+
+    <!-- TABS -->
+    <div class="flex gap-1.5 flex-wrap border-b border-white/5 pb-3">
+      <div class="tab active" data-tab="accounts" onclick="showTab('accounts')">Comptes</div>
+      <div class="tab" data-tab="orgs" onclick="showTab('orgs')">Organisations</div>
+      <div class="tab" data-tab="payments" onclick="showTab('payments')">Paiements</div>
+      <div class="tab" data-tab="limits" onclick="showTab('limits')">Quotas par plan</div>
+      <div class="tab" data-tab="llm" onclick="showTab('llm')">Credentials LLM</div>
+      <div class="tab" data-tab="audit" onclick="showTab('audit')">Audit</div>
+    </div>
+
+    <!-- COMPTES -->
+    <section id="tab-accounts">
+      <div class="flex gap-3 mb-4">
+        <input id="accountSearch" placeholder="Rechercher email ou nom…" oninput="renderAccounts()" class="flex-1 max-w-sm"/>
+      </div>
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Compte</th><th>Rôle</th><th>Plan</th><th class="text-right">Crédits</th><th>Statut</th><th>Inscrit le</th></tr></thead>
+            <tbody id="accountsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ORGS -->
+    <section id="tab-orgs" class="hidden">
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Organisation</th><th>Propriétaire</th><th class="text-right">Membres</th><th class="text-right">Projets</th><th>Créée le</th></tr></thead>
+            <tbody id="orgsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAIEMENTS -->
+    <section id="tab-payments" class="hidden">
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Date</th><th>Compte</th><th>Pack</th><th class="text-right">Montant</th><th class="text-right">Crédits</th><th>Statut</th><th>Payé le</th></tr></thead>
+            <tbody id="paymentsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUOTAS -->
+    <section id="tab-limits" class="hidden">
+      <div class="glass rounded-2xl p-6 mb-4">
+        <h2 class="font-display font-semibold mb-1">Ajouter / modifier une limite</h2>
+        <p class="text-xs text-slate-400 mb-4">Priorité : override DB &gt; PLAN_LIMITS_JSON. Valeur −1 = illimité. Suppression = retour au défaut.</p>
+        <div class="flex flex-wrap gap-3 items-end">
+          <label class="text-xs text-slate-400">Plan<br/><select id="limPlan"><option>trial</option><option>standard</option><option>pro</option><option>default</option></select></label>
+          <label class="text-xs text-slate-400">Métrique<br/><input id="limMetric" placeholder="max_projects" class="w-40"/></label>
+          <label class="text-xs text-slate-400">Valeur<br/><input id="limValue" type="number" placeholder="-1" class="w-24"/></label>
+          <button onclick="saveLimit()" class="btn-primary text-white text-sm font-semibold px-5 py-2 rounded-xl">Enregistrer</button>
+        </div>
+      </div>
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Plan</th><th>Métrique</th><th class="text-right">Valeur</th><th>Modifié par</th><th>Le</th><th></th></tr></thead>
+            <tbody id="limitsBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="text-xs text-slate-500 mt-3">Défauts JSON : trial=1 · standard=3 · pro=10 · default=1 espace (max_projects). Les plans sans override utilisent ces valeurs.</p>
+    </section>
+
+    <!-- LLM CREDENTIALS -->
+    <section id="tab-llm" class="hidden">
+      <div class="glass rounded-2xl p-6 mb-4">
+        <h2 class="font-display font-semibold mb-1">Ajouter un credential</h2>
+        <p class="text-xs text-slate-400 mb-4">Scope <b>tenant</b> = account id/email · <b>plan</b> = trial|standard|pro. Écrase les variables d'env dans la chaîne de routage LLM.</p>
+        <div class="flex flex-wrap gap-3 items-end">
+          <label class="text-xs text-slate-400">Scope<br/><select id="credScope"><option>tenant</option><option>plan</option></select></label>
+          <label class="text-xs text-slate-400">Clé (compte/plan)<br/><input id="credKey" placeholder="account id ou plan" class="w-48"/></label>
+          <label class="text-xs text-slate-400">Provider<br/><input id="credProvider" placeholder="gemini|openai-compatible…" class="w-40"/></label>
+          <label class="text-xs text-slate-400">API key<br/><input id="credApiKey" type="password" placeholder="sk-…" class="w-52"/></label>
+          <label class="text-xs text-slate-400">Base URL<br/><input id="credBaseUrl" placeholder="optionnel" class="w-44"/></label>
+          <label class="text-xs text-slate-400">Modèle<br/><input id="credModel" placeholder="optionnel" class="w-36"/></label>
+          <button onclick="saveCredential()" class="btn-primary text-white text-sm font-semibold px-5 py-2 rounded-xl">Enregistrer</button>
+        </div>
+      </div>
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Scope</th><th>Clé</th><th>Provider</th><th>Base URL</th><th>Modèle</th><th>MAJ</th><th></th></tr></thead>
+            <tbody id="llmBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- AUDIT -->
+    <section id="tab-audit" class="hidden">
+      <div class="glass rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table>
+            <thead><tr><th>Date</th><th>Admin</th><th>Action</th><th>Cible</th><th>Détail</th></tr></thead>
+            <tbody id="auditBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- MODAL FICHE COMPTE -->
+<div id="accountModal" class="modal-bg hidden" onclick="if(event.target===this)closeModal()">
+  <div class="modal glass rounded-3xl p-7" id="modalContent"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let ACCOUNTS = [], ORG_BY_ID = {};
+
+async function api(path, opts) {
+  const r = await fetch(path, { credentials:'same-origin', headers:{'Content-Type':'application/json'}, ...opts });
+  if (r.status === 401) { location.href='/ui'; throw new Error('unauthorized'); }
+  if (r.status === 403) { showDenied(); throw new Error('forbidden'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ('HTTP '+r.status));
+  return data;
+}
+const post = (p,b) => api(p,{method:'POST',body:JSON.stringify(b||{})});
+const put  = (p,b) => api(p,{method:'PUT',body:JSON.stringify(b||{})});
+const del  = p => api(p,{method:'DELETE'});
+
+function showDenied(){ $('loading').classList.add('hidden'); $('denied').classList.remove('hidden'); }
+function toast(msg, ok=true){
+  const t=$('toast'); t.className='toast '+(ok?'bg-emerald-500/90 text-emerald-50':'bg-rose-500/90 text-rose-50');
+  t.textContent=msg; setTimeout(()=>t.className='toast hidden',3500);
+}
+const fmtDate = iso => iso ? new Date(iso).toLocaleString('fr-FR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const planBadge = p => { const c={trial:'bg-amber-500/15 text-amber-300 border-amber-400/30',standard:'bg-sky-500/15 text-sky-300 border-sky-400/30',pro:'bg-violet-500/15 text-violet-300 border-violet-400/30'}[p]||'bg-slate-500/15 text-slate-300 border-slate-400/30'; return `<span class="badge ${c} border">${esc(p||'—')}</span>`; };
+const statusBadge = s => s==='paid'||s==='active' ? `<span class="badge bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">${esc(s)}</span>`
+  : s==='pending' ? `<span class="badge bg-amber-500/15 text-amber-300 border border-amber-400/30">${esc(s)}</span>`
+  : `<span class="badge bg-rose-500/15 text-rose-300 border border-rose-400/30">${esc(s||'—')}</span>`;
+
+/* ---------- STATS ---------- */
+async function loadStats(){
+  const s = await api('/admin/stats');
+  const plans = Object.entries(s.plans||{}).map(([k,v])=>`${k}: ${v}`).join(' · ') || '—';
+  const cards = [
+    ['Comptes', s.accounts.total, `${s.accounts.admins} admin(s) · ${s.accounts.disabled} désactivé(s)`],
+    ['Crédits en circulation', (s.credits_in_circulation||0).toLocaleString('fr-FR'), plans],
+    ['Organisations', s.orgs.total, `${s.orgs.projects} projets · ${s.orgs.members} membres`],
+    ['Paiements', `${(s.payments.paid_count||0)}`, `${(s.payments.paid_amount||0).toLocaleString('fr-FR')} encaissés · ${s.payments.pending||0} en attente`],
+  ];
+  $('statsGrid').innerHTML = cards.map(([t,v,sub])=>`
+    <div class="glass rounded-2xl p-5">
+      <div class="text-[.68rem] text-slate-400 uppercase tracking-wider">${t}</div>
+      <div class="font-display text-3xl font-bold mt-1">${v}</div>
+      <div class="text-xs text-slate-500 mt-1 truncate">${esc(sub)}</div>
+    </div>`).join('');
+}
+
+/* ---------- COMPTES ---------- */
+async function loadAccounts(){
+  const d = await api('/admin/accounts');
+  ACCOUNTS = d.accounts || [];
+  renderAccounts();
+}
+function renderAccounts(){
+  const q = ($('accountSearch').value||'').toLowerCase();
+  const rows = ACCOUNTS.filter(a=>!q || (a.email||'').toLowerCase().includes(q) || (a.display_name||'').toLowerCase().includes(q));
+  $('accountsBody').innerHTML = rows.length ? rows.map(a=>`
+    <tr class="clickable" onclick="openAccount('${a.id}')">
+      <td><div class="font-semibold text-slate-200">${esc(a.display_name||'—')}</div><div class="text-xs text-slate-500">${esc(a.email)}</div></td>
+      <td>${a.role==='admin'?'<span class="badge bg-violet-500/15 text-violet-300 border border-violet-400/30">admin</span>':'<span class="badge bg-slate-500/15 text-slate-300 border border-slate-400/30">client</span>'}</td>
+      <td>${planBadge(a.subscription?.plan)}</td>
+      <td class="text-right font-semibold text-cyan-300">${(a.balance||0).toLocaleString('fr-FR')}</td>
+      <td>${a.active?'<span class="badge bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">actif</span>':'<span class="badge bg-rose-500/15 text-rose-300 border border-rose-400/30">désactivé</span>'}</td>
+      <td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(a.created_at)}</td>
+    </tr>`).join('')
+    : '<tr><td colspan="6" class="text-center text-slate-500 py-8">Aucun compte</td></tr>';
+}
+
+async function openAccount(id){
+  $('modalContent').innerHTML='<div class="text-center text-slate-400 py-10">Chargement…</div>';
+  $('accountModal').classList.remove('hidden');
+  try{
+    const d = await api('/admin/accounts/'+id);
+    const a=d.account, sub=d.subscription||{};
+    const orgs=d.organizations||[], projects=d.projects||[], payments=d.payments||[];
+    $('modalContent').innerHTML=`
+      <div class="flex items-start justify-between mb-5">
+        <div>
+          <h2 class="font-display text-xl font-bold">${esc(a.display_name||a.email)}</h2>
+          <div class="text-sm text-slate-400">${esc(a.email)} · <span class="font-mono text-xs">${a.id.slice(0,8)}…</span></div>
+        </div>
+        <button onclick="closeModal()" class="btn-sm">✕</button>
+      </div>
+      <div class="grid grid-cols-3 gap-3 mb-5 text-sm">
+        <div class="glass rounded-xl p-3"><div class="text-[.65rem] text-slate-500 uppercase">Rôle</div><div class="font-semibold mt-1">${a.role}</div></div>
+        <div class="glass rounded-xl p-3"><div class="text-[.65rem] text-slate-500 uppercase">Plan</div><div class="font-semibold mt-1 capitalize">${esc(sub.plan||'trial')}</div></div>
+        <div class="glass rounded-xl p-3"><div class="text-[.65rem] text-slate-500 uppercase">Solde</div><div class="font-semibold mt-1 text-cyan-300">${(d.balance||0).toLocaleString('fr-FR')}</div></div>
+      </div>
+      <div class="flex flex-wrap gap-2 mb-6">
+        <button class="btn-sm" onclick="act('${a.id}','credits')">+ Crédits</button>
+        <button class="btn-sm" onclick="act('${a.id}','plan')">Changer plan</button>
+        <button class="btn-sm" onclick="act('${a.id}','role')">Changer rôle</button>
+        ${a.active
+          ? `<button class="btn-sm btn-danger" onclick="if(confirm('Désactiver ${esc(a.email)} ?'))act('${a.id}','disable')">Désactiver</button>`
+          : `<button class="btn-sm btn-ok" onclick="act('${a.id}','enable')">Réactiver</button>`}
+      </div>
+      <div class="grid md:grid-cols-2 gap-5">
+        <div>
+          <h3 class="text-xs text-slate-400 uppercase tracking-wider mb-2">Organisations & projets</h3>
+          <div class="space-y-1 text-sm">
+            ${orgs.map(o=>`<div class="glass rounded-lg px-3 py-2">${esc(o.name)} <span class="text-xs text-slate-500">(${o.id.slice(0,8)}…)</span></div>`).join('')||'<div class="text-slate-500 text-xs">Aucune</div>'}
+            ${projects.map(p=>`<div class="glass rounded-lg px-3 py-2 ml-3 text-xs">↳ ${esc(p.name)} <span class="${p.status==='active'?'text-emerald-400':'text-slate-500'}">[${esc(p.status)}]</span></div>`).join('')}
+          </div>
+          <h3 class="text-xs text-slate-400 uppercase tracking-wider mt-4 mb-2">Paiements (${payments.length})</h3>
+          <div class="space-y-1 text-sm max-h-40 overflow-y-auto">
+            ${payments.map(p=>`<div class="glass rounded-lg px-3 py-2 text-xs flex justify-between"><span>${esc(p.pack_id||p.provider)} · ${p.amount} ${p.currency}</span>${statusBadge(p.status)}</div>`).join('')||'<div class="text-slate-500 text-xs">Aucun</div>'}
+          </div>
+        </div>
+        <div>
+          <h3 class="text-xs text-slate-400 uppercase tracking-wider mb-2">Ledger crédits (20)</h3>
+          <div class="space-y-1 text-xs max-h-56 overflow-y-auto">
+            ${(d.ledger||[]).map(l=>`<div class="glass rounded-lg px-3 py-1.5 flex justify-between"><span>${fmtDate(l.created_at)} · ${esc(l.reason)}</span><span class="${l.delta>0?'text-emerald-300':'text-rose-300'} font-semibold">${l.delta>0?'+':''}${l.delta}</span></div>`).join('')||'<div class="text-slate-500">Aucune écriture</div>'}
+          </div>
+          <h3 class="text-xs text-slate-400 uppercase tracking-wider mt-4 mb-2">Usage récent</h3>
+          <div class="space-y-1 text-xs max-h-40 overflow-y-auto">
+            ${(d.usage_events||[]).map(e=>`<div class="glass rounded-lg px-3 py-1.5 flex justify-between"><span>${fmtDate(e.created_at)} · ${e.iterations??'—'} it.</span><span class="text-rose-300">−${e.credits_charged??'?'}</span></div>`).join('')||'<div class="text-slate-500">Aucune</div>'}
+          </div>
+        </div>
+      </div>`;
+  }catch(e){ $('modalContent').innerHTML=`<div class="text-rose-300 text-sm">${esc(e.message)}</div>`; }
+}
+function closeModal(){ $('accountModal').classList.add('hidden'); }
+
+async function act(id, action){
+  try{
+    if(action==='credits'){
+      const v=prompt('Montant de crédits à ajouter :'); if(v===null)return;
+      const amount=parseInt(v,10); if(!amount||amount<=0){toast('Montant invalide',false);return;}
+      const r=await post(`/admin/accounts/${id}/credits`,{amount,reason:'admin_topup'});
+      toast(`+${amount} crédits → solde ${r.balance}`);
+    } else if(action==='plan'){
+      const p=prompt('Nouveau plan (trial|standard|pro) :'); if(!p)return;
+      await post(`/admin/accounts/${id}/plan`,{plan:p.trim()});
+      toast('Plan mis à jour');
+    } else if(action==='role'){
+      const r=prompt('Nouveau rôle (client|admin) :'); if(!r)return;
+      await post(`/admin/accounts/${id}/role`,{role:r.trim()});
+      toast('Rôle mis à jour');
+    } else if(action==='disable'||action==='enable'){
+      await post(`/admin/accounts/${id}/${action}`);
+      toast(action==='disable'?'Compte désactivé':'Compte réactivé');
+    }
+    closeModal(); loadAccounts(); loadStats();
+  }catch(e){ toast(e.message,false); }
+}
+
+/* ---------- ORGS ---------- */
+async function loadOrgs(){
+  const d=await api('/admin/orgs');
+  ORG_BY_ID={}; (d.orgs||[]).forEach(o=>ORG_BY_ID[o.id]=o.email||o.owner_account_id);
+  $('orgsBody').innerHTML=(d.orgs||[]).map(o=>`
+    <tr><td class="font-semibold text-slate-200">${esc(o.name)}</td>
+      <td class="font-mono text-xs text-slate-500">${esc((o.owner_account_id||'').slice(0,8))}…</td>
+      <td class="text-right">${o.members}</td><td class="text-right">${o.projects}</td>
+      <td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(o.created_at)}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune organisation</td></tr>';
+}
+
+/* ---------- PAIEMENTS ---------- */
+async function loadPayments(){
+  const d=await api('/admin/payments?limit=200');
+  const accById={}; ACCOUNTS.forEach(a=>accById[a.id]=a.email);
+  $('paymentsBody').innerHTML=(d.payments||[]).map(p=>`
+    <tr><td class="whitespace-nowrap text-xs">${fmtDate(p.created_at)}</td>
+      <td class="text-xs">${esc(accById[p.account_id]||p.account_id.slice(0,8)+'…')}</td>
+      <td>${esc(p.pack_id||'—')} <span class="text-xs text-slate-500">${esc(p.provider||'')}</span></td>
+      <td class="text-right font-semibold">${p.amount} ${esc(p.currency||'')}</td>
+      <td class="text-right text-cyan-300">${p.credits}</td>
+      <td>${statusBadge(p.status)}</td>
+      <td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(p.paid_at)}</td></tr>`).join('')
+    ||'<tr><td colspan="7" class="text-center text-slate-500 py-8">Aucun paiement</td></tr>';
+}
+
+/* ---------- LIMITES ---------- */
+async function loadLimits(){
+  const d=await api('/admin/plan-limits');
+  $('limitsBody').innerHTML=(d.limits||[]).map(l=>`
+    <tr><td>${planBadge(l.plan)}</td><td class="font-mono text-xs">${esc(l.metric)}</td>
+      <td class="text-right font-bold ${l.value<0?'text-emerald-300':'text-cyan-300'}">${l.value<0?'∞':l.value}</td>
+      <td class="text-xs text-slate-500 font-mono">${esc((l.updated_by||'—').slice(0,8))}</td>
+      <td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(l.updated_at)}</td>
+      <td><button class="btn-sm btn-danger" onclick="deleteLimit('${esc(l.plan)}','${esc(l.metric)}')">Retirer</button></td></tr>`).join('')
+    ||'<tr><td colspan="6" class="text-center text-slate-500 py-8">Aucun override — valeurs PLAN_LIMITS_JSON actives</td></tr>';
+}
+async function saveLimit(){
+  const plan=$('limPlan').value, metric=$('limMetric').value.trim(), value=parseInt($('limValue').value,10);
+  if(!metric||isNaN(value)){toast('Métrique et valeur requises',false);return;}
+  try{ await put('/admin/plan-limits',{plan,metric,value}); toast('Limite enregistrée'); loadLimits(); }
+  catch(e){ toast(e.message,false); }
+}
+async function deleteLimit(plan,metric){
+  if(!confirm(`Retirer l'override ${plan}/${metric} ?`))return;
+  try{ await del(`/admin/plan-limits/${encodeURIComponent(plan)}/${encodeURIComponent(metric)}`); toast('Override retiré'); loadLimits(); }
+  catch(e){ toast(e.message,false); }
+}
+
+/* ---------- LLM ---------- */
+async function loadLlm(){
+  const d=await api('/admin/llm-credentials');
+  $('llmBody').innerHTML=(d.credentials||[]).map(c=>`
+    <tr><td>${esc(c.scope)}</td><td class="font-mono text-xs">${esc(c.scope_key)}</td><td>${esc(c.provider)}${c.api_key_set?' <span class="badge bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">key</span>':''}</td>
+      <td class="text-xs text-slate-500 max-w-40 truncate">${esc(c.base_url||'—')}</td>
+      <td class="text-xs">${esc(c.model||'—')}</td><td class="text-xs text-slate-500 whitespace-nowrap">${fmtDate(c.updated_at)}</td>
+      <td><button class="btn-sm btn-danger" onclick="deleteCred('${esc(c.scope)}','${esc(c.scope_key)}','${esc(c.provider)}')">Retirer</button></td></tr>`).join('')
+    ||'<tr><td colspan="7" class="text-center text-slate-500 py-8">Aucun credential — variables d\'env utilisées</td></tr>';
+}
+async function saveCredential(){
+  const body={scope:$('credScope').value,scope_key:$('credKey').value.trim(),provider:$('credProvider').value.trim(),
+    api_key:$('credApiKey').value||null,base_url:$('credBaseUrl').value||null,model:$('credModel').value||null};
+  if(!body.scope_key||!body.provider){toast('scope_key et provider requis',false);return;}
+  try{ await put('/admin/llm-credentials',body); toast('Credential enregistré'); loadLlm(); }
+  catch(e){ toast(e.message,false); }
+}
+async function deleteCred(scope,key,provider){
+  if(!confirm(`Supprimer ${scope}:${key}:${provider} ?`))return;
+  try{ await del(`/admin/llm-credentials/${encodeURIComponent(scope)}/${encodeURIComponent(key)}/${encodeURIComponent(provider)}`); toast('Credential supprimé'); loadLlm(); }
+  catch(e){ toast(e.message,false); }
+}
+
+/* ---------- AUDIT ---------- */
+async function loadAudit(){
+  const d=await api('/admin/audit?limit=200');
+  $('auditBody').innerHTML=(d.entries||[]).map(e=>`
+    <tr><td class="text-xs whitespace-nowrap">${fmtDate(e.created_at)}</td>
+      <td class="text-xs">${esc(e.admin_email||'—')}</td>
+      <td><span class="badge bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">${esc(e.action)}</span></td>
+      <td class="text-xs font-mono">${esc(e.target_type)}:${esc((e.target_id||'').slice(0,24))}</td>
+      <td class="text-xs text-slate-400 max-w-72 truncate">${esc(e.detail||'')}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="text-center text-slate-500 py-8">Aucune entrée</td></tr>';
+}
+
+/* ---------- NAV ---------- */
+const LOADERS={accounts:()=>{loadAccounts();loadPayments();},orgs:loadOrgs,payments:loadPayments,limits:loadLimits,llm:loadLlm,audit:loadAudit};
+async function showTab(name){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===name));
+  document.querySelectorAll('section[id^="tab-"]').forEach(s=>s.classList.add('hidden'));
+  $('tab-'+name).classList.remove('hidden');
+  try{ await LOADERS[name](); }catch(e){ toast(e.message,false); }
+}
+async function loadAll(){
+  try{
+    await Promise.all([loadStats(),loadAccounts(),loadOrgs(),loadLimits(),loadLlm(),loadAudit()]);
+    await loadPayments();
+    $('loading').classList.add('hidden'); $('content').classList.remove('hidden');
+  }catch(e){ if(e.message!=='forbidden'&&e.message!=='unauthorized'){$('loading').innerHTML='<div class="text-rose-300">Erreur de chargement</div>';} }
+}
+async function logout(){ await fetch('/auth/logout',{method:'POST',credentials:'same-origin'}); location.href='/'; }
+loadAll();
+</script>
+</body>
+</html>

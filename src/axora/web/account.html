@@ -32,6 +32,7 @@
   </a>
   <div class="flex items-center gap-4 text-sm">
     <a href="/ui" class="text-slate-300 hover:text-white transition">Assistant</a>
+    <a id="backofficeLink" href="/backoffice" class="hidden text-slate-300 hover:text-white transition">Backoffice</a>
     <button onclick="logout()" class="btn-ghost border border-white/10 text-slate-300 hover:text-white px-4 py-2 rounded-xl transition">Déconnexion</button>
   </div>
 </nav>
@@ -129,6 +130,7 @@ async function load() {
       api('/account/usage?limit=50'),
     ]);
     const acc = summary.account;
+    if (acc.role === 'admin') $('backofficeLink').classList.remove('hidden');
     $('displayName').textContent = acc.display_name || acc.email;
     $('email').textContent = acc.email;
     $('accountId').textContent = acc.id.slice(0, 8) + '…';

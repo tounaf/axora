@@ -2558,6 +2558,13 @@
         document.getElementById('userName').textContent = name;
         document.getElementById('userInitials').textContent = name.slice(0, 2).toUpperCase();
         document.getElementById('userChip').onclick = () => { location.href = '/account'; };
+        if (acc.role === 'admin') {
+          const bo = document.createElement('a');
+          bo.href = '/backoffice';
+          bo.className = 'text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-2 py-1 rounded-lg hover:bg-indigo-50 transition';
+          bo.textContent = 'Backoffice';
+          document.getElementById('userChip').parentElement.appendChild(bo);
+        }
         try {
           const sum = await fetch('/account/summary', { credentials: 'same-origin' });
           if (sum.ok) {

@@ -186,6 +186,7 @@ async def components_check() -> dict[str, object]:
 
 LANDING_PATH = Path("src/axora/web/landing.html")
 ACCOUNT_PATH = Path("src/axora/web/account.html")
+BACKOFFICE_PATH = Path("src/axora/web/backoffice.html")
 
 
 @app.get("/", tags=["Root"])
@@ -206,6 +207,14 @@ async def serve_account():
     if ACCOUNT_PATH.is_file():
         return FileResponse(ACCOUNT_PATH)
     raise HTTPException(status_code=404, detail="account page unavailable")
+
+
+@app.get("/backoffice", tags=["UI Dashboard"])
+async def serve_backoffice():
+    """Serves the platform admin backoffice (role=admin requis côté API)."""
+    if BACKOFFICE_PATH.is_file():
+        return FileResponse(BACKOFFICE_PATH)
+    raise HTTPException(status_code=404, detail="backoffice page unavailable")
 
 
 @app.get("/ui", tags=["UI Dashboard"])
