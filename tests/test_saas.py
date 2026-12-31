@@ -5,7 +5,12 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from axora.auth.security import create_token, decode_token, hash_password, verify_password
-from axora.auth.service import AuthService, accounts_table, oauth_identities_table
+from axora.auth.service import (
+    AuthService,
+    accounts_table,
+    admin_audit_log_table,
+    oauth_identities_table,
+)
 from axora.billing.models import (
     credit_ledger_table,
     ensure_billing_schema,
@@ -22,7 +27,7 @@ async def control_db(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/control.db", echo=False)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with engine.begin() as conn:
-        for t in (accounts_table, oauth_identities_table, subscriptions_table, credit_ledger_table, usage_events_table):
+        for t in (accounts_table, oauth_identities_table, admin_audit_log_table, subscriptions_table, credit_ledger_table, usage_events_table):
             await conn.run_sync(lambda c, tbl=t: tbl.create(c, checkfirst=True))
     yield session_factory, engine
     await engine.dispose()
@@ -88,6 +93,39 @@ async def test_oauth_login_or_signup(control_db):
             "google", "sub-2", "new@example.com", None, email_verified=False)
     # Compte purement OAuth → pas de login mot de passe
     assert await svc.authenticate("new@example.com", "whatever") is None
+
+
+@pytest.mark.asyncio
+async def test_admin_bootstrap_and_management(control_db, monkeypatch):
+    session_factory, engine = control_db
+    monkeypatch.setattr("axora.config.settings.ADMIN_EMAILS", "boss@axora.dev, Other@Axora.dev")
+    svc = AuthService(session_factory, engine=engine)
+
+    # Signup avec email admin → role=admin direct
+    boss = await svc.signup("Boss@Axora.dev", "password123")
+    assert boss.role == "admin"
+    # Signup normal → client
+    user = await svc.signup("user@example.com", "password123")
+    assert user.role == "client"
+
+    # Compte client pré-existant + email ajouté à ADMIN_EMAILS → promu au login
+    monkeypatch.setattr("axora.config.settings.ADMIN_EMAILS", "user@example.com")
+    logged = await svc.authenticate("user@example.com", "password123")
+    assert logged is not None and logged.role == "admin"
+
+    # set_role + set_disabled + audit
+    await svc.set_role(user.id, "client")
+    assert (await svc.get_account(user.id)).role == "client"
+    await svc.set_disabled(user.id, True)
+    assert not (await svc.get_account(user.id)).is_active
+    await svc.set_disabled(user.id, False)
+    assert (await svc.get_account(user.id)).is_active
+
+    admin_acc = await svc.get_account(boss.id)
+    await svc.audit(admin_acc, "account.topup", "account", user.id, "+100 cr")
+    history = await svc.audit_history()
+    assert history[0]["action"] == "account.topup"
+    assert history[0]["admin_email"] == "boss@axora.dev"
 
 
 @pytest.mark.asyncio

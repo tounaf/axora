@@ -49,9 +49,15 @@ async def _init_control_plane() -> None:
     """Create control-plane tables (accounts, billing) at boot."""
     try:
         from axora.auth.deps import auth_service
+        from axora.billing.models import ensure_billing_schema
+        from axora.orgs.models import ensure_org_schema
+        from axora.payments.models import ensure_payments_schema
+        from axora.platform.control_db import engine as control_engine
 
         await auth_service.ensure_schema()
-        # billing schema is ensured lazily on first use (ensure_trial)
+        await ensure_billing_schema(control_engine)
+        await ensure_org_schema(control_engine)
+        await ensure_payments_schema(control_engine)
         logger.info("Control plane ready.")
     except Exception:
         logger.exception("Control plane init failed.")

@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     OAUTH_GOOGLE_CLIENT_SECRET: str = ""
     # Crédits offerts à l'inscription (essai).
     TRIAL_CREDITS: int = 500
+    # Backoffice : emails (séparés par des virgules) promus role=admin à
+    # chaque login/signup — bootstrap plateforme sans endpoint dédié.
+    ADMIN_EMAILS: str = ""
     # Coût en crédits par message utilisateur traité par l'agent.
     CREDITS_PER_MESSAGE: int = 1
 

@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from sqlalchemy import Column, DateTime, MetaData, String, Table, select
+from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, Text, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from axora.auth.security import hash_password, verify_password
@@ -43,6 +43,31 @@ oauth_identities_table = Table(
     Column("email", String(320), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
+
+# Audit trail des actions backoffice (crédit, plan, désactivation, rôle…).
+admin_audit_log_table = Table(
+    "admin_audit_log",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("admin_id", String(36), nullable=False, index=True),
+    Column("admin_email", String(320), nullable=False),
+    Column("action", String(40), nullable=False),
+    Column("target_type", String(40), nullable=False),  # account|org|project|payment
+    Column("target_id", String(64), nullable=True),
+    Column("detail", Text, nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
+def platform_admin_emails() -> set[str]:
+    """Emails promus role=admin via ADMIN_EMAILS (bootstrap plateforme)."""
+    from axora.config import settings
+
+    return {
+        e.strip().lower()
+        for e in (settings.ADMIN_EMAILS or "").split(",")
+        if e.strip()
+    }
 
 
 class Account:
@@ -90,6 +115,7 @@ class AuthService:
         async with target.begin() as conn:
             await conn.run_sync(lambda c: accounts_table.create(c, checkfirst=True))
             await conn.run_sync(lambda c: oauth_identities_table.create(c, checkfirst=True))
+            await conn.run_sync(lambda c: admin_audit_log_table.create(c, checkfirst=True))
 
     async def signup(self, email: str, password: str, display_name: str | None = None) -> Account:
         email = email.strip().lower()
@@ -106,7 +132,7 @@ class AuthService:
                     email=email,
                     password_hash=hash_password(password),
                     display_name=display_name,
-                    role="client",
+                    role="admin" if email in platform_admin_emails() else "client",
                     created_at=datetime.now(timezone.utc),
                 )
             )
@@ -144,7 +170,7 @@ class AuthService:
                 )
             ).mappings().first()
             if row is not None:
-                return Account(dict(row))
+                return await self._promote_platform_admin(Account(dict(row)))
 
             existing = (
                 await session.execute(
@@ -165,7 +191,7 @@ class AuthService:
                         # un compte purement OAuth (verify_password → False).
                         password_hash="!oauth$0$0$0",
                         display_name=display_name,
-                        role="client",
+                        role="admin" if email in platform_admin_emails() else "client",
                         created_at=datetime.now(timezone.utc),
                     )
                 )
@@ -181,7 +207,7 @@ class AuthService:
             await session.commit()
         account = await self.get_account(account_id)
         assert account is not None
-        return account
+        return await self._promote_platform_admin(account)
 
     async def authenticate(self, email: str, password: str) -> Account | None:
         async with self._session_factory() as session:
@@ -190,7 +216,17 @@ class AuthService:
             ).mappings().first()
         if row is None or not verify_password(password, row["password_hash"]):
             return None
-        return Account(dict(row))
+        account = Account(dict(row))
+        return await self._promote_platform_admin(account)
+
+    async def _promote_platform_admin(self, account: Account) -> Account:
+        """Un email listé dans ADMIN_EMAILS obtient role=admin au login —
+        couvre les comptes créés avant l'ajout de la variable."""
+        if account.is_admin or account.email.lower() not in platform_admin_emails():
+            return account
+        await self.set_role(account.id, "admin")
+        account.role = "admin"
+        return account
 
     async def get_account(self, account_id: str) -> Account | None:
         async with self._session_factory() as session:
@@ -212,3 +248,65 @@ class AuthService:
         async with self._session_factory() as session:
             rows = (await session.execute(select(accounts_table))).mappings().all()
         return [Account(dict(r)) for r in rows]
+
+    async def set_role(self, account_id: str, role: str) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                accounts_table.update()
+                .where(accounts_table.c.id == account_id)
+                .values(role=role)
+            )
+            await session.commit()
+
+    async def set_disabled(self, account_id: str, disabled: bool) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                accounts_table.update()
+                .where(accounts_table.c.id == account_id)
+                .values(disabled_at=datetime.now(timezone.utc) if disabled else None)
+            )
+            await session.commit()
+
+    async def audit(
+        self,
+        admin: Account,
+        action: str,
+        target_type: str,
+        target_id: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                admin_audit_log_table.insert().values(
+                    admin_id=admin.id,
+                    admin_email=admin.email,
+                    action=action,
+                    target_type=target_type,
+                    target_id=target_id,
+                    detail=detail,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.commit()
+
+    async def audit_history(self, limit: int = 100) -> list[dict[str, Any]]:
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(admin_audit_log_table)
+                    .order_by(admin_audit_log_table.c.id.desc())
+                    .limit(limit)
+                )
+            ).mappings().all()
+        return [
+            {
+                "id": r["id"],
+                "admin_email": r["admin_email"],
+                "action": r["action"],
+                "target_type": r["target_type"],
+                "target_id": r["target_id"],
+                "detail": r["detail"],
+                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+            }
+            for r in rows
+        ]
