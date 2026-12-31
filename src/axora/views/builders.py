@@ -617,6 +617,7 @@ class DynamicCalendarViewBuilder(ViewBuilderInterface):
                 "start": start,
                 "end": end or start,
                 "kind": kind,
+                "photo": rec.get("_photo_url"),
                 "detail": self._detail_for(rec, entity_def, used | {title_field} if title_field else used),
                 "record_id": rec.get(rid_key) or rec.get("id"),
                 "record": rec,

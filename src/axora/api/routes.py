@@ -833,6 +833,15 @@ async def record_schema(http_request: Request, entity: str, project_id: str | No
             }
             for name, attr in entity_def.attributes.items()
         },
+        "relationships": {
+            name: {
+                "target": rel.target,
+                "cardinality": rel.cardinality,
+                "column": rel.column,
+                "label": name,
+            }
+            for name, rel in entity_def.relationships.items()
+        },
     }
 
 

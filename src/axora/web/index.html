@@ -1441,43 +1441,50 @@
       const t = AXORA_TONES[axoraToneFor(name)];
       return `<span class="inline-flex items-center justify-center w-3 h-3 rounded-full text-[7px] font-bold shrink-0" style="background:${t.fg};color:#fff" title="${escapeHtml(name)}">${escapeHtml(initials)}</span>`;
     }
-    function calendarEventsFromRecords(d) {
-      const recs = d.records || [];
+    function calendarEventFromRecord(r, d) {
+      if (!r || typeof r !== 'object') return null;
       const f = d.fields || {};
       const idCol = d.id_column || 'id';
-      const events = [];
-      for (const r of recs) {
-        if (!r || typeof r !== 'object') continue;
-        const start = calNormDate(r[f.start]);
-        if (!start) continue;
-        let end = calNormDate(r[f.end]) || start;
-        if (end < start) end = start;
-        // Titre : valeur d'affichage de relation (clé K dont « K.nom »
-        // existe dans la ligne), sinon 1er string non-date/non-kind.
-        let title = '';
-        for (const k of Object.keys(r)) {
-          if (!k.includes('.') && r[k + '.nom'] !== undefined && r[k]) { title = String(r[k]); break; }
-        }
-        if (!title) {
-          for (const [k, v] of Object.entries(r)) {
-            if (k.includes('.') || v == null || typeof v === 'object') continue;
-            if (k === f.kind || k === idCol || k === f.start || k === f.end) continue;
-            if (calNormDate(v) && /date|debut|fin|start|end|jour/i.test(k)) continue;
-            const s = String(v).trim();
-            if (s) { title = s; break; }
-          }
-        }
-        events.push({
-          id: String(r[idCol] || r.id || ''),
-          title: title || 'Événement',
-          start, end,
-          kind: f.kind && r[f.kind] != null ? String(r[f.kind]) : null,
-          photo: r._photo_url || null,
-          record_id: r[idCol] || r.id || null,
-          record: r,
-        });
+      const start = calNormDate(r[f.start]);
+      if (!start) return null;
+      let end = calNormDate(r[f.end]) || start;
+      if (end < start) end = start;
+      // Titre : valeur d'affichage de relation (clé K dont une clé
+      // pointée « K.… » existe dans la ligne), sinon 1er string
+      // non-date/non-kind.
+      const relPrefixes = new Set();
+      for (const k of Object.keys(r)) {
+        const i = k.indexOf('.');
+        if (i > 0) relPrefixes.add(k.slice(0, i));
       }
-      return events.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+      let title = '';
+      for (const k of Object.keys(r)) {
+        if (!k.includes('.') && relPrefixes.has(k) && r[k]) { title = String(r[k]); break; }
+      }
+      if (!title) {
+        for (const [k, v] of Object.entries(r)) {
+          if (k.includes('.') || v == null || typeof v === 'object') continue;
+          if (k === f.kind || k === idCol || k === f.start || k === f.end) continue;
+          if (calNormDate(v) && /date|debut|fin|start|end|jour/i.test(k)) continue;
+          const s = String(v).trim();
+          if (s) { title = s; break; }
+        }
+      }
+      return {
+        id: String(r[idCol] || r.id || ''),
+        title: title || 'Événement',
+        start, end,
+        kind: f.kind && r[f.kind] != null ? String(r[f.kind]) : null,
+        photo: r._photo_url || null,
+        record_id: r[idCol] || r.id || null,
+        record: r,
+      };
+    }
+    function calendarEventsFromRecords(d) {
+      return (d.records || [])
+        .map(r => calendarEventFromRecord(r, d))
+        .filter(Boolean)
+        .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
     }
 
     function renderCalendarView(el, payload) {
@@ -1487,7 +1494,11 @@
       const uid = el.id;
       if (!el._calCursor) el._calCursor = { y: new Date().getFullYear(), m: new Date().getMonth() };
       const cur = el._calCursor;
-      const events = calendarEventsFromRecords(d);
+      // d.events (titres calculés côté serveur via les relations
+      // sémantiques) en priorité ; rebuild client en fallback.
+      const events = Array.isArray(d.events)
+        ? d.events.slice().sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end))
+        : calendarEventsFromRecords(d);
       // Index jour → events (multi-jours : chip complet au début, pastille sinon)
       const byDay = {};
       for (const ev of events) {
@@ -1740,11 +1751,32 @@
       // AX-17 : les attributs `hidden` (codes techniques, champs dérivés)
       // restent en base et dans les vues, mais ne sont pas éditables ici.
       const keys = Object.keys(attrs).filter(k => !attrs[k].hidden);
+      // Relations : affichage en lecture seule (la valeur de la ligne de
+      // vue contient déjà le libellé, ex. employe → « Tovo Andria »).
+      const rels = schema.relationships || {};
+      const relRows = Object.keys(rels)
+        .filter(rk => !rels[rk].hidden)
+        .map(rk => {
+          const rel = rels[rk];
+          const col = rel.column || rk;
+          let v = record ? (record[rk] !== undefined ? record[rk] : record[col]) : '';
+          if ((v === null || v === undefined || v === '') && record && record[rk + '.nom'] !== undefined) v = record[rk + '.nom'];
+          if (v === null || v === undefined) v = '';
+          const isMany = rel.cardinality && rel.cardinality.startsWith('one-to-many');
+          const disp = Array.isArray(v) ? (v.length ? v.join(', ') : '—')
+            : (isMany ? (v ? 'Lié' : '—') : (v === '' ? '—' : String(v)));
+          return `<div class="flex items-center justify-between py-1.5 border-b border-slate-50 last:border-0">
+            <span class="text-[11px] font-medium text-slate-500">${escapeHtml(rel.label || rk)}</span>
+            <span class="text-xs text-slate-800 font-medium text-right max-w-[60%] truncate" title="${escapeHtml(disp)}">${escapeHtml(disp)}</span>
+          </div>`;
+        }).join('');
+      const relSection = relRows ? `<div class="border-t border-slate-100 pt-2 mt-1"><div class="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-1">Relations</div>${relRows}</div>` : '';
       if (!keys.length) {
-        body.innerHTML = '<div class="text-xs text-slate-400 p-2">Aucun attribut modifiable pour cette entité.</div>';
+        body.innerHTML = (relRows ? relSection : '<div class="text-xs text-slate-400 p-2">Aucun attribut modifiable pour cette entité.</div>');
         return;
       }
       body.innerHTML = keys.map(k => recordFieldHtml(k, attrs[k], record)).join('') +
+        relSection +
         (!canWrite ? '<div class="text-[11px] text-amber-600 pt-1">Accès lecture seule sur cet espace.</div>' : '');
       // AX-16 V3 : pièces jointes liées à l'enregistrement (mode édition, SaaS)
       if (__recordModalCtx.mode === 'edit' && canWrite && authRequired) {
@@ -1854,6 +1886,14 @@
         }
         if (record && record[idCol] !== undefined) rec[idCol] = record[idCol];
         d.records = records;
+        // d.events (titres serveur) : reconstruire l'event du record.
+        if (Array.isArray(d.events)) {
+          const ev = calendarEventFromRecord(rec, d);
+          const idx = d.events.findIndex(e => String(e.record_id) === String(rec[idCol] || rec.id || ''));
+          if (ev && idx >= 0) d.events[idx] = ev;
+          else if (ev) d.events.push(ev);
+          else if (idx >= 0) d.events.splice(idx, 1);
+        }
       }
       axoraRefreshView(ctx.uid);
     }
@@ -1870,6 +1910,9 @@
         const idCol = d.id_column || 'id';
         d.records = (d.records || []).filter(r => String(r[idCol] || r.id || '') !== rid);
         d.total_count = d.records.length;
+        if (Array.isArray(d.events)) {
+          d.events = d.events.filter(e => String(e.record_id) !== rid);
+        }
       }
       axoraRefreshView(ctx.uid);
     }
