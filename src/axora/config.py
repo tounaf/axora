@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     # tenant/plan (table llm_credentials) priment sur l'env.
     LLM_ROUTING: str = ""
 
+    # LiteLLM Proxy (gateway optionnelle — virtual keys par tenant,
+    # budgets, spend tracking). Vide = pas de gateway admin.
+    LITELLM_BASE_URL: str = ""       # ex. http://litellm:4000 ou http://127.0.0.1:4000
+    LITELLM_MASTER_KEY: str = ""     # clé admin pour /key/generate, /key/delete…
+
     # Agent Loop Settings
     MAX_AGENT_ITERATIONS: int = 8
 

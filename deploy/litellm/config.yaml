@@ -1,0 +1,41 @@
+# LiteLLM Proxy — POC Axora
+# Modèles exposés via l'API OpenAI-compatible de LiteLLM.
+# Les noms `model_name` sont les alias utilisés côté Axora
+# (LLM_ROUTING / credentials) — ex. "gemini-flash-lite".
+#
+# Clés providers : injectées par variables d'environnement du container
+# (voir compose.litellm.yaml). Jamais de secret en clair ici.
+
+model_list:
+  - model_name: gemini-flash-lite
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: gemini-flash
+    litellm_params:
+      model: gemini/gemini-3.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: groq-default
+    litellm_params:
+      model: groq/openai/gpt-oss-20b
+      api_key: os.environ/GROQ_API_KEY
+
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  # Tomber sur un provider suivant si le premier échoue (côté gateway)
+  fallbacks:
+    - {"gemini-flash-lite": ["groq-default"]}
+    - {"gemini-flash": ["gemini-flash-lite", "groq-default"]}
+
+  # Les paramètres non supportés par un provider sont droppés
+  # (évite les 400 sur champs exotiques des adaptateurs Axora)
+  drop_params: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

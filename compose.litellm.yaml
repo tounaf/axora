@@ -1,0 +1,71 @@
+# LiteLLM Proxy — POC (virtual keys par tenant + budgets + spend tracking)
+#
+# Usage :
+#   docker compose -f compose.yaml -f compose.saas.yaml -f compose.litellm.yaml \
+#       --profile litellm up -d
+#
+# Puis pointer Axora vers la gateway :
+#   LLM_ROUTING={"default":{"provider":"openai-compatible",
+#                 "base_url":"http://litellm:4000",
+#                 "model":"gemini-flash-lite"}, ...}
+#   OPENAI_COMPAT_API_KEY=sk-...   # master key ou virtual key de fallback
+#
+# ⚠️ Pin de version : main-stable suit le track stable (rebuilds).
+#    Pour la prod, épingler un tag exact ex. v1.80.8-stable.
+
+services:
+  litellm-db:
+    image: postgres:17-alpine
+    container_name: ${AXORA_INSTANCE:-axora}_litellm_db
+    profiles: ["litellm"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${LITELLM_DB_PASSWORD:?Set LITELLM_DB_PASSWORD in .env}
+    volumes:
+      - litellm-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  litellm:
+    image: docker.litellm.ai/berriai/litellm:main-stable
+    container_name: ${AXORA_INSTANCE:-axora}_litellm
+    profiles: ["litellm"]
+    restart: unless-stopped
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    env_file:
+      - ${AXORA_API_ENV_FILE:-.env}
+    environment:
+      # Clé maître admin (création de virtual keys) — secret, jamais côté client
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+      # Base des virtual keys / budgets / spend logs (obligatoire)
+      DATABASE_URL: postgresql://litellm:${LITELLM_DB_PASSWORD}@litellm-db:5432/litellm
+      # Clés providers LLM (lues par config.yaml via os.environ/...)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - ./deploy/litellm/config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      # Proxy reachable depuis l'hôte (dev) et depuis le réseau compose (api)
+      - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  litellm-postgres-data:

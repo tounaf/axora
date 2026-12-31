@@ -206,6 +206,7 @@ axora/
 - [Jalon 7 : Installation Autonome et Préparation de l'Environnement v3.7](docs/axora_3.7-Jalon_7_Installation_Autonome_Axora.md)
 - [Facturation à l'itération LLM (v5.1)](docs/axora_5.1-Facturation_a_l_Iteration_LLM.md)
 - [Routage LLM dynamique et credentials par tenant/plan (v5.2)](docs/axora_5.2-Routage_LLM_Dynamique_et_Credentials.md)
+- [LiteLLM Proxy : POC virtual keys par tenant (v5.3)](docs/axora_5.3-LiteLLM_Proxy_POC.md)
 
 ---
 
