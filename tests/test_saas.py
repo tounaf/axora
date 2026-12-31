@@ -5,7 +5,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from axora.auth.security import create_token, decode_token, hash_password, verify_password
-from axora.auth.service import AuthService, accounts_table
+from axora.auth.service import AuthService, accounts_table, oauth_identities_table
 from axora.billing.models import (
     credit_ledger_table,
     ensure_billing_schema,
@@ -22,7 +22,7 @@ async def control_db(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/control.db", echo=False)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with engine.begin() as conn:
-        for t in (accounts_table, subscriptions_table, credit_ledger_table, usage_events_table):
+        for t in (accounts_table, oauth_identities_table, subscriptions_table, credit_ledger_table, usage_events_table):
             await conn.run_sync(lambda c, tbl=t: tbl.create(c, checkfirst=True))
     yield session_factory, engine
     await engine.dispose()
@@ -63,6 +63,31 @@ async def test_auth_service_signup_authenticate(control_db):
 
     fetched = await svc.get_account(account.id)
     assert fetched is not None and fetched.id == account.id
+
+
+@pytest.mark.asyncio
+async def test_oauth_login_or_signup(control_db):
+    session_factory, engine = control_db
+    svc = AuthService(session_factory, engine=engine)
+    # Nouveau compte via OAuth
+    acc1 = await svc.oauth_login_or_signup(
+        "google", "sub-1", "New@Example.com", "New User", email_verified=True)
+    assert acc1.email == "new@example.com"
+    assert acc1.display_name == "New User"
+    # Même identité → même compte (find-or-create)
+    acc2 = await svc.oauth_login_or_signup(
+        "google", "sub-1", "new@example.com", None, email_verified=True)
+    assert acc2.id == acc1.id
+    # Autre provider, même email → liaison au même compte
+    acc3 = await svc.oauth_login_or_signup(
+        "github", "gh-1", "new@example.com", None, email_verified=True)
+    assert acc3.id == acc1.id
+    # Email non vérifié + email déjà pris → refus de liaison
+    with pytest.raises(ValueError):
+        await svc.oauth_login_or_signup(
+            "google", "sub-2", "new@example.com", None, email_verified=False)
+    # Compte purement OAuth → pas de login mot de passe
+    assert await svc.authenticate("new@example.com", "whatever") is None
 
 
 @pytest.mark.asyncio

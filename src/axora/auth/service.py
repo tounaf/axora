@@ -32,6 +32,18 @@ accounts_table = Table(
     Column("disabled_at", DateTime(timezone=True), nullable=True),
 )
 
+# Liaisons OAuth (provider + subject → account). Un compte peut avoir
+# plusieurs identités (Google + email/mot de passe…).
+oauth_identities_table = Table(
+    "oauth_identities",
+    metadata,
+    Column("provider", String(40), primary_key=True),
+    Column("provider_sub", String(255), primary_key=True),
+    Column("account_id", String(36), nullable=False),
+    Column("email", String(320), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
 
 class Account:
     """Lightweight account DTO (decoupled from the ORM row)."""
@@ -77,6 +89,7 @@ class AuthService:
         target = self._engine or default_engine
         async with target.begin() as conn:
             await conn.run_sync(lambda c: accounts_table.create(c, checkfirst=True))
+            await conn.run_sync(lambda c: oauth_identities_table.create(c, checkfirst=True))
 
     async def signup(self, email: str, password: str, display_name: str | None = None) -> Account:
         email = email.strip().lower()
@@ -94,6 +107,74 @@ class AuthService:
                     password_hash=hash_password(password),
                     display_name=display_name,
                     role="client",
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.commit()
+        account = await self.get_account(account_id)
+        assert account is not None
+        return account
+
+    async def oauth_login_or_signup(
+        self, provider: str, subject: str, email: str, display_name: str | None,
+        email_verified: bool = True,
+    ) -> Account:
+        """Find-or-create an account from an OAuth identity.
+
+        - Identité connue → compte existant.
+        - Email déjà utilisé par un compte local → on lie l'identité OAuth
+          à ce compte (le provider a vérifié l'email).
+        - Sinon → nouveau compte sans mot de passe (hash inutilisable).
+        """
+        email = email.strip().lower()
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(accounts_table)
+                    .select_from(
+                        oauth_identities_table.join(
+                            accounts_table,
+                            oauth_identities_table.c.account_id == accounts_table.c.id,
+                        )
+                    )
+                    .where(
+                        oauth_identities_table.c.provider == provider,
+                        oauth_identities_table.c.provider_sub == subject,
+                    )
+                )
+            ).mappings().first()
+            if row is not None:
+                return Account(dict(row))
+
+            existing = (
+                await session.execute(
+                    select(accounts_table.c.id).where(accounts_table.c.email == email)
+                )
+            ).first()
+            if existing and not email_verified:
+                raise ValueError(
+                    "Cette adresse email est déjà associée à un compte Axora."
+                )
+            account_id = existing[0] if existing else str(uuid.uuid4())
+            if not existing:
+                await session.execute(
+                    accounts_table.insert().values(
+                        id=account_id,
+                        email=email,
+                        # Hash inutilisable : pas de login mot de passe pour
+                        # un compte purement OAuth (verify_password → False).
+                        password_hash="!oauth$0$0$0",
+                        display_name=display_name,
+                        role="client",
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+            await session.execute(
+                oauth_identities_table.insert().values(
+                    provider=provider,
+                    provider_sub=subject,
+                    account_id=account_id,
+                    email=email,
                     created_at=datetime.now(timezone.utc),
                 )
             )

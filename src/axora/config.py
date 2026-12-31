@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     AUTH_TOKEN_TTL_SECONDS: int = 60 * 60 * 24 * 7  # 7 jours
     # Si false : mode legacy mono-tenant (dev/evals). Si true : auth requise.
     AUTH_REQUIRED: bool = True
+    # OAuth2/OIDC — un provider est « activé » dès que ses credentials
+    # sont renseignés. Pattern : ajouter une classe dans auth/oauth.py
+    # + ses variables ici (LinkedIn, GitHub…).
+    OAUTH_BASE_URL: str = ""                # ex. https://app.axora.mg — sinon déduit de la requête
+    OAUTH_GOOGLE_CLIENT_ID: str = ""
+    OAUTH_GOOGLE_CLIENT_SECRET: str = ""
     # Crédits offerts à l'inscription (essai).
     TRIAL_CREDITS: int = 500
     # Coût en crédits par message utilisateur traité par l'agent.
