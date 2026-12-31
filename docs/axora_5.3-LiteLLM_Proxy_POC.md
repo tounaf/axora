@@ -1,7 +1,8 @@
 # AX-18 — LiteLLM Proxy : POC virtual keys par tenant
 
-**Statut** : POC — infrastructure et client livrés, **non activé** par
-défaut. Le stack tourne uniquement avec `--profile litellm`.
+**Statut** : POC **actif en dev** (:8018) — gateway docker up, clé
+virtuelle provisionnée pour le tenant de test, routing Axora →
+`openai-compatible` avec fallback Gemini direct. Prod : non déployé.
 
 ## 1. Objectif
 
