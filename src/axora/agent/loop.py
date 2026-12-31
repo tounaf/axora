@@ -195,7 +195,11 @@ async def run_agent_loop(
             "'kanban' for workflow/status data (tickets, user stories, "
             "tâches, pipeline) — columns = status field, cards draggable "
             "to change status. Prefer 'kanban' when the user mentions "
-            "kanban, backlog, pipeline or statuses."
+            "kanban, backlog, pipeline or statuses. "
+            "NEVER move or update records unless the user explicitly asks "
+            "to change their data — 'add a kanban column' means extend the "
+            "status vocabulary via `evolve_schema` (allowed_values), not "
+            "reassign tickets."
         )
     if "list_attachments" in tool_names:
         system_instruction += (
