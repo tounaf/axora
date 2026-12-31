@@ -295,6 +295,82 @@ class AdminAuditTool(_AdminTool):
             return _err(exc)
 
 
+class AdminLlmCredentialsTool(_AdminTool):
+    """Gérer les clés/modèles LLM par tenant ou par plan."""
+
+    @property
+    def name(self) -> str:
+        return "admin_llm_credentials"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Platform admin only. Manage per-scope LLM credentials that override "
+            "environment variables: scope 'tenant' (scope_key = account id/email) "
+            "or 'plan' (scope_key = trial|standard|pro), per provider "
+            "(gemini|groq|openai|nvidia|ollama|openai-compatible). Actions: "
+            "'list', 'set' (api_key/base_url/model), 'delete'. These override "
+            "env vars in the LLM routing chain. NEVER echo api_key back to the "
+            "user — confirm what was set without revealing secrets."
+        )
+
+    @property
+    def parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "set", "delete"]},
+                "scope": {"type": "string", "enum": ["tenant", "plan"]},
+                "scope_key": {"type": "string", "description": "account id/email (tenant) or trial|standard|pro (plan)"},
+                "provider": {"type": "string", "description": "gemini|groq|openai|nvidia|ollama|openai-compatible"},
+                "api_key": {"type": "string", "description": "New API key (set only)."},
+                "base_url": {"type": "string", "description": "Optional base URL override."},
+                "model": {"type": "string", "description": "Optional model override."},
+            },
+            "required": ["action"],
+        }
+
+    async def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        admin = await self._caller()
+        if admin is None:
+            return _denied()
+        action = (arguments.get("action") or "").strip()
+        try:
+            if action == "list":
+                creds = await self.service.llm_credentials_list(scope=arguments.get("scope"))
+                return ToolResult(status="success", data={"credentials": creds, "count": len(creds)})
+            scope = (arguments.get("scope") or "").strip()
+            scope_key = (arguments.get("scope_key") or "").strip()
+            provider = (arguments.get("provider") or "").strip().lower()
+            if not scope or not scope_key or not provider:
+                return ToolResult(status="error", error_code="BAD_ARGS",
+                                  message="scope, scope_key et provider requis pour set/delete.")
+            if scope == "tenant":
+                target = await self.service.find_account(scope_key)
+                scope_key = target.id
+            if action == "set":
+                if not any(arguments.get(k) for k in ("api_key", "base_url", "model")):
+                    return ToolResult(status="error", error_code="BAD_ARGS",
+                                      message="Rien à définir : fournir api_key, base_url ou model.")
+                data = await self.service.llm_credential_set(
+                    admin, scope, scope_key, provider,
+                    api_key=arguments.get("api_key"),
+                    base_url=arguments.get("base_url"),
+                    model=arguments.get("model"),
+                )
+            elif action == "delete":
+                data = await self.service.llm_credential_delete(admin, scope, scope_key, provider)
+            else:
+                return ToolResult(status="error", error_code="BAD_ARGS", message=f"Action inconnue : {action}")
+            logger.info("Admin %s a exécuté llm_credentials.%s sur %s:%s:%s", admin.email, action, scope, scope_key, provider)
+            return ToolResult(status="success", data=data)
+        except AdminError as exc:
+            return _err(exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("admin_llm_credentials failed: %s", exc)
+            return _err(exc)
+
+
 ADMIN_TOOLS = [
     AdminStatsTool(),
     AdminAccountsTool(),
@@ -302,4 +378,5 @@ ADMIN_TOOLS = [
     AdminPaymentsTool(),
     AdminOrgsTool(),
     AdminAuditTool(),
+    AdminLlmCredentialsTool(),
 ]

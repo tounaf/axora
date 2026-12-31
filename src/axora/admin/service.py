@@ -28,11 +28,12 @@ class AdminError(Exception):
 
 
 class AdminService:
-    def __init__(self, session_factory=ControlSessionLocal, engine=None, auth=None, billing=None) -> None:
+    def __init__(self, session_factory=ControlSessionLocal, engine=None, auth=None, billing=None, llm_creds=None) -> None:
         self._session_factory = session_factory
         self._engine = engine
         self._auth = auth
         self._billing = billing
+        self._llm_creds = llm_creds
 
     @property
     def _auth_service(self):
@@ -275,6 +276,53 @@ class AdminService:
 
     async def audit_history(self, limit: int = 100) -> list[dict[str, Any]]:
         return await self._auth_service.audit_history(limit=limit)
+
+    # ---------- Credentials LLM (par tenant/plan) ----------
+
+    @property
+    def _creds(self):
+        if self._llm_creds is not None:
+            return self._llm_creds
+        from axora.llm.credentials import credential_resolver
+        return credential_resolver
+
+    async def llm_credentials_list(self, scope: str | None = None) -> list[dict[str, Any]]:
+        return await self._creds.list(scope=scope)
+
+    async def llm_credential_set(
+        self,
+        admin: Account,
+        scope: str,
+        scope_key: str,
+        provider: str,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            await self._creds.set(
+                scope, scope_key, provider,
+                api_key=api_key, base_url=base_url, model=model,
+            )
+        except ValueError as exc:
+            raise AdminError(str(exc))
+        await self._auth_service.audit(
+            admin, "llm_credential.set", "llm_credential",
+            f"{scope}:{scope_key}:{provider}",
+            f"model={model or '-'} base_url={base_url or '-'} key={'oui' if api_key else 'inchangée'}",
+        )
+        return {"scope": scope, "scope_key": scope_key, "provider": provider}
+
+    async def llm_credential_delete(
+        self, admin: Account, scope: str, scope_key: str, provider: str
+    ) -> dict[str, Any]:
+        deleted = await self._creds.delete(scope, scope_key, provider)
+        if deleted:
+            await self._auth_service.audit(
+                admin, "llm_credential.delete", "llm_credential",
+                f"{scope}:{scope_key}:{provider}",
+            )
+        return {"deleted": deleted}
 
 
 admin_service = AdminService()

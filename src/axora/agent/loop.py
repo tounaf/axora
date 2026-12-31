@@ -204,7 +204,8 @@ async def run_agent_loop(
     if "admin_stats" in tool_names:
         system_instruction += (
             "\n- Backoffice tools (admin_stats, admin_accounts, "
-            "admin_account_action, admin_payments, admin_orgs, admin_audit) are "
+            "admin_account_action, admin_payments, admin_orgs, admin_audit, "
+            "admin_llm_credentials) are "
             "available to platform administrators for Axora platform management: "
             "subscriber accounts, credits, plans, payments, orgs. Use them when "
             "the user asks about subscribers, billing, revenue or platform "

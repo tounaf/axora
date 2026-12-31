@@ -25,7 +25,7 @@ from axora.conversations.compaction import schedule_compaction
 from axora.conversations.store import InMemoryConversationStore
 from axora.data.dynamic_models import build_dynamic_tables
 from axora.files.service import FileError, FileNotFound, FileQuotaExceeded, FileTooLarge
-from axora.llm.provider import get_llm_adapter
+from axora.llm.router import get_llm_adapter_routed
 from axora.progress import ProgressCallback, ProgressEvent
 from axora.orgs.service import OrgError, ProjectAccessDenied, org_service
 from axora.orgs.tools import caller_account_id
@@ -97,7 +97,7 @@ def _ensure_legacy() -> dict[str, Any]:
     tool_registry.register(InstallDomainTool(semantic_service, AsyncSessionLocal))
     tool_registry.register(InstallationStatusTool())
 
-    agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())
+    agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter_routed())
     _legacy_runtime = {
         "semantic_service": semantic_service,
         "view_registry": view_registry,

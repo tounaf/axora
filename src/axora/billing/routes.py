@@ -43,6 +43,15 @@ class RoleUpdateRequest(BaseModel):
     role: str = Field(pattern="^(client|admin)$")
 
 
+class LlmCredentialRequest(BaseModel):
+    scope: str = Field(pattern="^(tenant|plan)$")
+    scope_key: str = Field(min_length=1, max_length=64)
+    provider: str = Field(min_length=1, max_length=40)
+    api_key: str | None = Field(default=None, max_length=500)
+    base_url: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=120)
+
+
 @router.get("/account/summary", response_model=AccountSummary)
 async def account_summary(account: Account = Depends(current_account)) -> AccountSummary:
     await billing_service.ensure_trial(account.id)
@@ -174,3 +183,37 @@ async def admin_set_plan(
         return await admin_service.set_plan(admin, account_id, payload.plan)
     except AdminError as exc:
         raise _admin_error(exc)
+
+
+# ---------- Admin : credentials LLM (par tenant/plan) ----------
+
+@router.get("/admin/llm-credentials")
+async def admin_llm_credentials(
+    admin: Account = Depends(require_admin),
+    scope: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return {"credentials": await admin_service.llm_credentials_list(scope=scope)}
+
+
+@router.put("/admin/llm-credentials")
+async def admin_llm_credential_set(
+    payload: LlmCredentialRequest,
+    admin: Account = Depends(require_admin),
+) -> dict[str, Any]:
+    try:
+        return await admin_service.llm_credential_set(
+            admin, payload.scope, payload.scope_key, payload.provider,
+            api_key=payload.api_key, base_url=payload.base_url, model=payload.model,
+        )
+    except AdminError as exc:
+        raise _admin_error(exc)
+
+
+@router.delete("/admin/llm-credentials/{scope}/{scope_key}/{provider}")
+async def admin_llm_credential_delete(
+    scope: str,
+    scope_key: str,
+    provider: str,
+    admin: Account = Depends(require_admin),
+) -> dict[str, Any]:
+    return await admin_service.llm_credential_delete(admin, scope, scope_key, provider)

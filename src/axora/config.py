@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "llama3:latest"
     OLLAMA_TIMEOUT: float = 180.0
 
+    # Routage LLM dynamique (JSON) — vide = comportement statique LLM_PROVIDER.
+    # Format : {"default": {"provider":"gemini","model":"..."},
+    #           "by_task": {"compaction": {"provider":"groq"}},
+    #           "fallback": ["groq","openai","mock"]}
+    # Chaque entrée peut être une string "provider" ou un objet
+    # {provider, model?, api_key?, base_url?}. Les credentials par
+    # tenant/plan (table llm_credentials) priment sur l'env.
+    LLM_ROUTING: str = ""
+
     # Agent Loop Settings
     MAX_AGENT_ITERATIONS: int = 8
 

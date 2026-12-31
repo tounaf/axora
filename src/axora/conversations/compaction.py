@@ -58,7 +58,13 @@ async def _summarize(
         "Réponds UNIQUEMENT avec le résumé, sans préambule."
     )
     try:
-        decision = await llm_adapter.decide(prompt)
+        # Routage par tâche : 'compaction' peut pointer vers un modèle
+        # économique ; les adaptateurs sans decide_for_task gardent decide().
+        decide_for_task = getattr(llm_adapter, "decide_for_task", None)
+        if decide_for_task is not None:
+            decision = await decide_for_task("compaction", prompt)
+        else:
+            decision = await llm_adapter.decide(prompt)
         content = getattr(decision, "content", None)
         if content and content.strip():
             return content.strip()[:4000]

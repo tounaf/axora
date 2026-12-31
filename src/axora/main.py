@@ -51,6 +51,7 @@ async def _init_control_plane() -> None:
         from axora.auth.deps import auth_service
         from axora.billing.models import ensure_billing_schema
         from axora.orgs.models import ensure_org_schema
+        from axora.llm.credentials import ensure_llm_credentials_schema
         from axora.payments.models import ensure_payments_schema
         from axora.platform.control_db import engine as control_engine
 
@@ -58,6 +59,7 @@ async def _init_control_plane() -> None:
         await ensure_billing_schema(control_engine)
         await ensure_org_schema(control_engine)
         await ensure_payments_schema(control_engine)
+        await ensure_llm_credentials_schema(control_engine)
         logger.info("Control plane ready.")
     except Exception:
         logger.exception("Control plane init failed.")

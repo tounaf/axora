@@ -23,7 +23,7 @@ from axora.conversations.store import SqlConversationStore, ensure_axora_tables
 from axora.files.models import ensure_files_tables
 from axora.files.service import FileService, build_file_store
 from axora.data.dynamic_models import DynamicSchema
-from axora.llm.provider import get_llm_adapter
+from axora.llm.router import get_llm_adapter_routed
 from axora.semantic.service import SemanticModelService
 from axora.tools.create_record import CreateRecordTool
 from axora.tools.design_model import DesignModelTool
@@ -263,7 +263,7 @@ class TenantManager:
             for tool in ADMIN_TOOLS:
                 tool_registry.register(tool)
 
-        agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter())
+        agent_runtime = AgentRuntime(tool_registry=tool_registry, llm_adapter=get_llm_adapter_routed())
 
         logger.info("Tenant runtime built for account %s project %s (db=%s)", account_id, project_id, db_url)
         return TenantRuntime(
