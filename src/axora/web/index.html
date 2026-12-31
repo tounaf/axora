@@ -54,6 +54,12 @@
     ::-webkit-scrollbar-thumb:hover {
       background: #94a3b8;
     }
+    /* Kanban : fondu à droite quand le board déborde (indice de scroll) */
+    .ax-kanban-fade {
+      background: linear-gradient(to right, transparent, #ffffff 80%);
+      transition: opacity .15s;
+    }
+    .ax-kanban-fade.hidden-fade { opacity: 0; }
   </style>
 </head>
 <body class="h-full flex overflow-hidden font-sans text-slate-800 bg-[#f8fafc] antialiased">
@@ -1736,9 +1742,10 @@
             ${writable ? `<button type="button" class="ax-kanban-add-all px-2 py-0.5 text-[10px] font-semibold bg-[#1a56db] text-white rounded-md hover:bg-blue-700">+ Ajouter</button>` : ''}
           </span>
         </div>
-        <div class="flex gap-3 p-4 overflow-x-auto items-start">
+        <div class="relative">
+          <div class="ax-kanban-scroll flex gap-3 p-4 overflow-x-auto items-start">
           ${columns.map(col => `
-            <div class="ax-kanban-col flex-shrink-0 w-64 rounded-xl bg-slate-100/80 border border-slate-200 flex flex-col max-h-[70vh]" data-col="${escapeHtml(col.key)}">
+            <div class="ax-kanban-col flex-1 min-w-[170px] max-w-[300px] rounded-xl bg-slate-100/80 border border-slate-200 flex flex-col max-h-[70vh]" data-col="${escapeHtml(col.key)}">
               <div class="px-3 py-2 border-b border-slate-200 flex items-center justify-between">
                 <span class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                   <span class="w-2 h-2 rounded-full" style="background:${AXORA_TONES[axoraToneFor(col.key)].fg}"></span>
@@ -1761,9 +1768,23 @@
                 ${writable && col.droppable ? `<button type="button" class="ax-kanban-col-add w-full text-[10px] text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-md py-1.5 border border-dashed border-slate-300 transition-colors" data-col="${escapeHtml(col.key)}">+ Ajouter</button>` : ''}
               </div>
             </div>`).join('')}
+          </div>
+          <div class="ax-kanban-fade absolute right-0 top-0 bottom-3 w-8 pointer-events-none"></div>
         </div>
         ${writable ? '<div class="px-4 py-1.5 text-[10px] text-slate-400 border-t border-slate-100">Glisser une carte pour changer son statut · cliquer pour modifier.</div>' : ''}
       `;
+
+      // Indice de scroll : masquer le fondu quand on est arrivé à droite.
+      const scrollEl = el.querySelector('.ax-kanban-scroll');
+      const fadeEl = el.querySelector('.ax-kanban-fade');
+      if (scrollEl && fadeEl) {
+        const syncFade = () => {
+          const atEnd = scrollEl.scrollLeft + scrollEl.clientWidth >= scrollEl.scrollWidth - 8;
+          fadeEl.classList.toggle('hidden-fade', atEnd || scrollEl.scrollWidth <= scrollEl.clientWidth);
+        };
+        scrollEl.addEventListener('scroll', syncFade, { passive: true });
+        syncFade();
+      }
 
       // Clic carte → modale ; clic « + Ajouter » → création pré-remplie.
       if (!writable) return;
