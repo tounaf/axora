@@ -61,7 +61,77 @@ flowchart LR
 
 ---
 
-## 2. MCD — Control Plane
+## 2. LiteLLM Proxy — introduction
+
+### Qu'est-ce que c'est ?
+
+**LiteLLM Proxy** (BerriAI, ~66k stars, MIT) est une **gateway LLM** :
+un point d'entrée unique au format OpenAI qui traduit et route vers
+140+ providers (Gemini, OpenAI, Groq, Anthropic, modèles locaux…).
+Axora l'utilise en **POC actif** (:4000, docker `compose.litellm.yaml`).
+
+### Pourquoi chez Axora ?
+
+Sans gateway, tous les tenants partagent les **mêmes clés providers**
+(dans `.env`) — impossible de savoir qui consomme quoi, et un seul
+client peut saturer le budget global. LiteLLM apporte trois garde-fous
+que notre code ne peut pas garantir seul :
+
+| Besoin | Mécanisme LiteLLM |
+|---|---|
+| **Clé dédiée par client** | *Virtual keys* — `POST /key/generate` avec alias `tenant-<account_id>` |
+| **Plafond de dépense dur** | `max_budget` + `budget_duration` (ex. 20 $/30 j) — refus 429 côté gateway, impossible à contourner même si Axora bug |
+| **Coût réel par client** | Spend logs par clé : tokens, latence, **$ réel** provider — rapprochement `key_alias ↔ account_id` |
+
+### Concepts clés
+
+```
+Master key (LITELLM_MASTER_KEY)          ← admin gateway, dans .env
+   └─► génère des virtual keys :
+         sk-…  alias=tenant-<id>  budget=$20/30d  models=[gemini-flash-lite]
+              │
+              └─► stockée dans llm_credentials (scope=tenant,
+                   provider=openai-compatible) → résolue par
+                   CredentialResolver à chaque requête agent
+```
+
+- **Model aliases** : `config.yaml` expose `gemini-flash-lite`,
+  `gemini-flash`, `groq-default`, `gpt-4o-mini` — Axora appelle
+  l'alias, la gateway traduit vers le vrai modèle provider.
+- **Fallbacks** : `fallbacks:` dans `config.yaml` + notre
+  `LLM_ROUTING.fallback` (deux niveaux : provider-level et
+  tâche-level).
+- **`drop_params: true`** : tolère les paramètres non supportés par
+  certains providers (évite des 400).
+- **UI admin** : `http://127.0.0.1:4000/ui` — clés, budgets, spend,
+  logs par requête.
+
+### Complémentarité avec nos systèmes
+
+LiteLLM ne **remplace** rien — il s'ajoute en dessous :
+
+```
+Crédits Axora (facturation client, AX-16)   ← ce que le client PAIE
+Quotas plan_limits (espaces, AX-19)         ← ce que le plan AUTORISE
+Budgets LiteLLM (coût provider, AX-18)      ← ce que le provider COÛTE
+```
+
+Un client peut épuiser ses crédits sans toucher son budget $, et
+inverse-versa. La sync `set_plan → sync_tenant_litellm` (AX-18)
+provisionne/révoque automatiquement la clé à l'upgrade/downgrade.
+
+### Limites actuelles (POC)
+
+- Postgres dédié requis pour virtual keys/budgets persistants
+- Version `main-stable` — à épingler en prod
+- Clés `llm_credentials` en clair dans SQLite (chiffrement = backlog)
+- Budget par **plan**, pas par tenant (override manuel possible)
+
+→ Détail complet : [axora_5.3-LiteLLM_Proxy_POC.md](axora_5.3-LiteLLM_Proxy_POC.md)
+
+---
+
+## 3. MCD — Control Plane
 
 ```mermaid
 erDiagram
@@ -218,7 +288,7 @@ erDiagram
 
 ---
 
-## 3. MCD — Tenant DB (par projet)
+## 4. MCD — Tenant DB (par projet)
 
 ```mermaid
 erDiagram
@@ -267,7 +337,7 @@ entités → l'agent traduit le langage naturel en SQL sur ces tables.
 
 ---
 
-## 4. Isolation multi-tenant
+## 5. Isolation multi-tenant
 
 ```mermaid
 sequenceDiagram
@@ -308,7 +378,7 @@ quota → fail-open (log warning).
 
 ---
 
-## 5. Sécurité — authentification & autorisation
+## 6. Sécurité — authentification & autorisation
 
 ```mermaid
 sequenceDiagram
@@ -379,7 +449,7 @@ flowchart TD
 
 ---
 
-## 6. Sécurité — chaîne LLM & facturation
+## 7. Sécurité — chaîne LLM & facturation
 
 ```mermaid
 flowchart TD
@@ -415,7 +485,7 @@ flowchart TD
 
 ---
 
-## 7. Persistance & exploitation
+## 8. Persistance & exploitation
 
 | Donnée | Chemin | Risque |
 |---|---|---|
@@ -429,7 +499,7 @@ Déploiement : `compose.saas.yaml` (prod-like) utilise
 
 ---
 
-## 8. Incident du 31/12 — perte control DB et reprise
+## 9. Incident du 31/12 — perte control DB et reprise
 
 **Déroulé** : la control DB était dans `/tmp` (volatil) → fichier
 supprimé → recréée vide au boot → comptes/orgs/billing perdus.
@@ -452,7 +522,7 @@ survécu — les IDs org/projet sont encodés dans les chemins.
 
 ---
 
-## 9. Fichiers clés
+## 10. Fichiers clés
 
 | Composant | Fichier |
 |---|---|
@@ -464,7 +534,7 @@ survécu — les IDs org/projet sont encodés dans les chemins.
 | LiteLLM | `llm/litellm_keys.py`, `llm/litellm_sync.py`, `deploy/litellm/config.yaml`, `compose.litellm.yaml` |
 | Quotas plan | `billing/service.py` (`plan_limit`), `config.py` (`PLAN_LIMITS_JSON`) |
 
-## 10. Docs associées
+## 11. Docs associées
 
 - [Facturation à l'itération LLM (v5.1)](axora_5.1-Facturation_a_l_Iteration_LLM.md)
 - [Routage LLM dynamique et credentials (v5.2)](axora_5.2-Routage_LLM_Dynamique_et_Credentials.md)
