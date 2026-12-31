@@ -60,6 +60,13 @@
       transition: opacity .15s;
     }
     .ax-kanban-fade.hidden-fade { opacity: 0; }
+    /* Mobile : colonnes plus compactes, scroll fluide */
+    @media (max-width: 640px) {
+      .ax-kanban-col { min-width: 150px !important; }
+      .ax-kanban-scroll { gap: 8px !important; padding: 10px !important; }
+      .ax-kanban-scroll { scroll-snap-type: x proximity; }
+      .ax-kanban-col { scroll-snap-align: start; }
+    }
   </style>
 </head>
 <body class="h-full flex overflow-hidden font-sans text-slate-800 bg-[#f8fafc] antialiased">
@@ -1729,6 +1736,7 @@
       const writable = canWriteRecords() && !!entity;
       const uid = el.id;
       const columns = kanbanColumnsFromRecords(d);
+      const isTouch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
       if (!columns.length) {
         el.innerHTML = '<div class="text-[11px] text-slate-400 p-4">Aucune colonne — champ de regroupement introuvable.</div>';
         return;
@@ -1755,7 +1763,8 @@
               </div>
               <div class="ax-kanban-drop flex-1 overflow-y-auto p-2 space-y-2 min-h-[60px]">
                 ${col.cards.map(card => `
-                  <div class="ax-kanban-card bg-white border border-slate-200 rounded-lg p-2.5 shadow-2xs hover:shadow-sm transition-shadow ${writable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}" draggable="${writable ? 'true' : 'false'}" data-rid="${escapeHtml(String(card.record_id || ''))}">
+                  <div class="ax-kanban-card relative bg-white border border-slate-200 rounded-lg p-2.5 shadow-2xs hover:shadow-sm transition-shadow ${writable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}" draggable="${writable && !isTouch ? 'true' : 'false'}" data-rid="${escapeHtml(String(card.record_id || ''))}">
+                    ${isTouch && writable ? `<button type="button" class="ax-kanban-move absolute top-1.5 right-1.5 w-5 h-5 rounded text-[10px] leading-none text-slate-400 hover:text-blue-600 hover:bg-blue-50" title="Déplacer vers…">⇄</button>` : ''}
                     <div class="flex items-start gap-2">
                       ${card.image ? `<img src="${axoraAssetUrl(card.image)}" class="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5" loading="lazy" alt="">` : ''}
                       <div class="min-w-0 flex-1">
@@ -1804,6 +1813,31 @@
           openRecordModal({ uid, entity, mode: 'create', record: f.group ? { [f.group]: btn.dataset.col } : {} });
         };
       });
+      // Tactile : pas de drag & drop natif → bouton ⇄ + panneau de colonnes.
+      if (isTouch) {
+        el.querySelectorAll('.ax-kanban-move').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const cardEl = btn.closest('.ax-kanban-card');
+            cardEl.querySelector('.ax-kanban-move-panel')?.remove();
+            const panel = document.createElement('div');
+            panel.className = 'ax-kanban-move-panel mt-1.5 pt-1.5 border-t border-slate-100 flex flex-wrap gap-1';
+            columns.filter(c => c.droppable).forEach(c => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'px-1.5 py-0.5 text-[9px] font-semibold rounded border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300';
+              b.textContent = c.label;
+              b.onclick = (ev) => {
+                ev.stopPropagation();
+                panel.remove();
+                kanbanMoveCard(uid, payload, cardEl.dataset.rid, c.key);
+              };
+              panel.appendChild(b);
+            });
+            cardEl.appendChild(panel);
+          });
+        });
+      }
       // Drag & drop : carte → colonne
       el.querySelectorAll('.ax-kanban-card').forEach(cardEl => {
         cardEl.addEventListener('dragstart', (e) => {
