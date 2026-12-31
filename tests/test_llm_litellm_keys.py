@@ -78,7 +78,10 @@ async def test_http_error_raises_litellm_error():
 
 @pytest.mark.asyncio
 async def test_unconfigured_client_raises():
-    client = LiteLLMAdminClient(base_url="", master_key="")
+    # .env peut renseigner les settings — on force l'état non configuré
+    client = LiteLLMAdminClient()
+    client._base_url = ""
+    client._master_key = ""
     assert client.configured is False
     with pytest.raises(LiteLLMError, match="non configuré"):
         await client.generate_key(alias="tenant-x")

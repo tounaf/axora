@@ -33,6 +33,10 @@ organizations_table = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# Un compte ne peut posséder qu'une org (son espace personnel) —
+# empêche la race ensure_personal_org de créer des orgs en double.
+Index("uq_organizations_owner", organizations_table.c.owner_account_id, unique=True)
+
 organization_members_table = Table(
     "organization_members",
     metadata,
@@ -93,3 +97,11 @@ async def ensure_org_schema(engine) -> None:
     """Idempotent — safe under multi-worker."""
     async with engine.begin() as conn:
         await conn.run_sync(lambda c: metadata.create_all(c, checkfirst=True))
+        # create_all ne ajoute pas les index sur tables existantes —
+        # création explicite idempotente (SQLite + Postgres).
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_organizations_owner "
+                "ON organizations(owner_account_id)"
+            )
+        )

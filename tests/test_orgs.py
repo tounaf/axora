@@ -57,6 +57,35 @@ async def test_personal_org_migration_idempotent(control_db, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_organizations_owner_unique_constraint(control_db, tmp_path):
+    """Anti-race : un compte ne peut posséder qu'une org.
+
+    Sans cet index, deux ensure_personal_org concurrents créaient des
+    orgs en double (bug observé : compte avec 2 orgs, lookups .limit(1)
+    non déterministes).
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    session_factory, engine = control_db
+    orgs = make_orgs(session_factory, engine, tmp_path)
+    auth = AuthService(session_factory, engine=engine)
+    account = await auth.signup("dup@test.dev", "password123", "Dup")
+    await orgs.ensure_personal_org(account)
+
+    # ensure_org_schema sur tables existantes : index créé idempotent
+    await ensure_org_schema(engine)
+
+    with pytest.raises(IntegrityError):
+        async with session_factory() as s:
+            await s.execute(
+                organizations_table.insert().values(
+                    id="org-doublon", name="Doublon", owner_account_id=account.id
+                )
+            )
+            await s.commit()
+
+
+@pytest.mark.asyncio
 async def test_create_project_and_access_control(control_db, tmp_path):
     session_factory, engine = control_db
     orgs = make_orgs(session_factory, engine, tmp_path)

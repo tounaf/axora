@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from axora.auth.service import Account, accounts_table
 from axora.config import settings
@@ -161,6 +162,20 @@ class OrgService:
     async def ensure_personal_org(self, account: Account) -> OrgContext:
         """Idempotent: every account gets an org; solos get 1 project.
 
+        Race-safe: two concurrent first calls may both see "no membership"
+        and race to insert — the unique index on organizations.owner_account_id
+        makes the loser fail with IntegrityError, then retry and find the
+        winner's org.
+        """
+        try:
+            return await self._ensure_personal_org_once(account)
+        except IntegrityError:
+            logger.info("org: ensure_personal_org race perdue pour %s — retry", account.id)
+            return await self._ensure_personal_org_once(account)
+
+    async def _ensure_personal_org_once(self, account: Account) -> OrgContext:
+        """Idempotent: every account gets an org; solos get 1 project.
+
         Existing accounts migrate seamlessly: their current tenant DB +
         manifest become the 'Espace principal' project — history and
         data are preserved because the project points at the SAME files.
@@ -174,6 +189,7 @@ class OrgService:
                         organization_members_table.c.account_id == account.id,
                         organization_members_table.c.status == "active",
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
@@ -300,6 +316,7 @@ class OrgService:
                         organization_members_table.c.account_id == account_id,
                         organization_members_table.c.status == "active",
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
@@ -364,6 +381,7 @@ class OrgService:
                         organization_members_table.c.account_id == account_id,
                         organization_members_table.c.status == "active",
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
@@ -529,6 +547,7 @@ class OrgService:
                             organization_members_table.c.account_id == account.id,
                             organization_members_table.c.status == "active",
                         )
+                        .order_by(organization_members_table.c.joined_at.asc())
                         .limit(1)
                     )
                 ).first()
@@ -608,6 +627,7 @@ class OrgService:
                         organization_members_table.c.account_id == account_id,
                         organization_members_table.c.status == "active",
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
@@ -638,6 +658,7 @@ class OrgService:
                         organization_members_table.c.account_id == account_id,
                         organization_members_table.c.status == "active",
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
@@ -679,6 +700,7 @@ class OrgService:
                     organization_members_table.c.account_id == account_id,
                     organization_members_table.c.status == "active",
                 )
+                .order_by(organization_members_table.c.joined_at.asc())
                 .limit(1)
             )
         ).first()
@@ -802,6 +824,7 @@ class OrgService:
                         organization_members_table.c.status == "active",
                         organization_members_table.c.org_id != org_id,
                     )
+                    .order_by(organization_members_table.c.joined_at.asc())
                     .limit(1)
                 )
             ).first()
