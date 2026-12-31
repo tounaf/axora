@@ -100,19 +100,20 @@ cat <<EOF
 ────────────────────────────────────────────────────────────
  URL          : http://$(hostname -I 2>/dev/null | awk '{print $1}' || echo localhost):$API_PORT
  Health       : http://127.0.0.1:$API_PORT/health/ready
- Données      : $(cd "$DATA_DIR" && pwd)  ← sauvegarder ce dossier
- Control DB   : SQLite dans $DATA_DIR/control.db
+ Données      : $(cd "$DATA_DIR" && pwd)  ← tenant.db + manifest (backup = ce dossier)
+ Control DB   : PostgreSQL axora_control (service db / volume axora-postgres-data)
 
  Prochaines étapes :
  1. Connecte-toi avec un compte dont l'email est dans ADMIN_EMAILS
     (éditer .env puis : docker compose ${COMPOSE_FILES[*]} up -d)
  2. Pour HTTPS : reverse proxy nginx/caddy devant le port $API_PORT,
     puis OAUTH_BASE_URL=https://ton-domaine dans .env.
- 3. Backup : tar czf axora-backup-\$(date +%F).tar.gz data/
+ 3. Backup : ./scripts/backup.sh  (pg_dump control plane + tar des tenant.db)
 
  Commandes utiles :
    Logs   : docker compose ${COMPOSE_FILES[*]} logs -f api
    Stop   : docker compose ${COMPOSE_FILES[*]} down
+   DB     : docker compose ${COMPOSE_FILES[*]} exec db sh -c 'psql -U "\$POSTGRES_USER" -d axora_control'
    Update : git pull && $0 --update
 ────────────────────────────────────────────────────────────
 EOF

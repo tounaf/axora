@@ -71,6 +71,7 @@ resources:
   - namespace.yaml
   - configmap.yaml
   - pvc.yaml
+  - postgres.yaml
   - deployment.yaml
   - service.yaml
   - ingress.yaml
@@ -122,10 +123,18 @@ EOF
 [[ -n "${LLM_API_KEY:-}" ]]    && echo "  LLM_API_KEY: \"${LLM_API_KEY}\"" >> "$K8S_DIR/secret.yaml"
 [[ -n "${OAUTH_GOOGLE_CLIENT_SECRET:-}" ]] && echo "  OAUTH_GOOGLE_CLIENT_SECRET: \"${OAUTH_GOOGLE_CLIENT_SECRET}\"" >> "$K8S_DIR/secret.yaml"
 [[ -n "${DATABASE_URL:-}" ]]    && echo "  DATABASE_URL: \"${DATABASE_URL}\"" >> "$K8S_DIR/secret.yaml"
-[[ -n "${POSTGRES_USER:-}" ]]   && echo "  POSTGRES_USER: \"${POSTGRES_USER}\"" >> "$K8S_DIR/secret.yaml"
-[[ -n "${POSTGRES_PASSWORD:-}" ]] && echo "  POSTGRES_PASSWORD: \"${POSTGRES_PASSWORD}\"" >> "$K8S_DIR/secret.yaml"
 [[ -n "${FILE_S3_ACCESS_KEY:-}" ]] && echo "  FILE_S3_ACCESS_KEY: \"${FILE_S3_ACCESS_KEY}\"" >> "$K8S_DIR/secret.yaml"
 [[ -n "${FILE_S3_SECRET_KEY:-}" ]] && echo "  FILE_S3_SECRET_KEY: \"${FILE_S3_SECRET_KEY}\"" >> "$K8S_DIR/secret.yaml"
+
+# Control plane PostgreSQL (postgres.yaml) — credentials + URL complète.
+# CONTROL_PLANE_DATABASE_URL fourni = Postgres externe ; sinon le service
+# axora-postgres du namespace est utilisé (base axora_control).
+POSTGRES_USER="${POSTGRES_USER:-axora}"
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-$(gen_secret)}"
+echo "  POSTGRES_USER: \"${POSTGRES_USER}\"" >> "$K8S_DIR/secret.yaml"
+echo "  POSTGRES_PASSWORD: \"${POSTGRES_PASSWORD}\"" >> "$K8S_DIR/secret.yaml"
+CONTROL_PLANE_PG_URL="${CONTROL_PLANE_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@axora-postgres:5432/axora_control}"
+echo "  CONTROL_PLANE_DATABASE_URL: \"${CONTROL_PLANE_PG_URL}\"" >> "$K8S_DIR/secret.yaml"
 
 # ConfigMap : injecter les variables non sensibles optionnelles
 python3 - "$K8S_DIR/configmap.yaml" <<'PYEOF'
@@ -160,7 +169,7 @@ if kubectl kustomize "$K8S_DIR" >/dev/null 2>&1; then
   kubectl apply -k "$K8S_DIR"
 else
   kubectl apply -f "$K8S_DIR/namespace.yaml"
-  for f in configmap.yaml pvc.yaml deployment.yaml service.yaml ingress.yaml secret.yaml; do
+  for f in configmap.yaml pvc.yaml postgres.yaml deployment.yaml service.yaml ingress.yaml secret.yaml; do
     kubectl apply -f "$K8S_DIR/$f"
   done
 fi
@@ -183,8 +192,12 @@ cat <<EOF
  Ingress  : ${INGRESS_HOST:-axora.example.com} (adapter host + TLS)
 
  Rappels :
- - replicas: 1 obligatoire (SQLite + PVC ReadWriteOnce)
- - Données : PVC axora-data (10Gi) — backup via snapshot/velero
+ - replicas: 1 obligatoire (tenant DBs SQLite sur PVC ReadWriteOnce ;
+   control plane = PostgreSQL via postgres.yaml)
+ - Control DB : PostgreSQL axora-postgres / base axora_control —
+   backup : kubectl -n $NAMESPACE exec deploy/axora-postgres -- \
+     pg_dump -U axora axora_control > control-$(date +%F).sql
+ - Données tenant : PVC axora-data — backup via snapshot/velero
  - Admin  : ajouter ADMIN_EMAILS=... dans configmap.yaml puis
             kubectl -n $NAMESPACE rollout restart deploy/axora-api
 ────────────────────────────────────────────────────────────

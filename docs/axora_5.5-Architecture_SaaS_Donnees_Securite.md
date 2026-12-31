@@ -502,7 +502,39 @@ dev local et les tests (fixtures `tmp_path`).
 Déploiement : `compose.saas.yaml` pointe par défaut vers le service `db`
 (postgres:17-alpine) — la base `axora_control` est créée au premier boot
 par `deploy/postgres/initdb/01-axora-control.sql`. K8s : `deploy/k8s/`
-avec `postgres.yaml` optionnel + PVC.
+avec `postgres.yaml` (désormais dans kustomization + CI).
+
+### Sauvegarde — `scripts/backup.sh`
+
+```bash
+./scripts/backup.sh [--out DIR] [--keep DAYS]   # défaut ./backups, 14 j
+```
+
+Produit par run : `control-<ts>.dump` (`pg_dump -Fc`, via `docker exec`
+dans le conteneur postgres local ou `pg_dump` réseau) + `tenant-<ts>.tar.gz`
+(`data/orgs/**` : tenant.db, manifest.yaml, files/) + `BACKUP_INFO.txt`.
+Restore control plane : `pg_restore -d axora_control control-<ts>.dump`.
+SQLite fallback : copie simple du fichier si `CONTROL_PLANE_DATABASE_URL=sqlite`.
+Rétention glissante via `--keep` (supprime les dossiers `axora-*` plus vieux).
+K8s : `kubectl -n axora exec deploy/axora-postgres -- pg_dump -U axora axora_control`.
+
+### Migrations — Alembic
+
+Le schéma du control plane est géré par **Alembic** (`alembic/` +
+`alembic.ini`, révision initiale `d8bb817ab163` = 14 tables) :
+
+- `src/axora/platform/control_metadata.py` fusionne les `MetaData`
+  éparpillés des modules en une seule pour l'autogenerate
+- `src/axora/platform/migrations.py::run_control_migrations` est appelé
+  au startup (`main.py`) : DB vierge → `upgrade head` ; DB pré-Alembic
+  (tables sans `alembic_version`) → `stamp head` automatique ; sinon
+  `upgrade head` (no-op ou nouvelles révisions). `ensure_*_schema`
+  reste le fallback si Alembic échoue
+- Workflow évolution : modifier le `Table` **ne suffit pas** — créer la
+  révision `alembic revision --autogenerate -m "…"` puis commit ;
+  le prochain boot applique
+- ⚠️ stamp/upgrade non verrouillé → `replicas: 1` tant que tenant.db
+  reste sur PVC RWO ; job de migration dédié si multi-réplicas
 
 ---
 
@@ -539,6 +571,8 @@ survécu — les IDs org/projet sont encodés dans les chemins.
 | Billing itération | `agent/loop.py` (`credit_gate`), `api/routes.py` |
 | LiteLLM | `llm/litellm_keys.py`, `llm/litellm_sync.py`, `deploy/litellm/config.yaml`, `compose.litellm.yaml` |
 | Quotas plan | `billing/service.py` (`plan_limit`), `config.py` (`PLAN_LIMITS_JSON`) |
+| Migrations schéma | `alembic/`, `src/axora/platform/migrations.py`, `control_metadata.py` |
+| Backup | `scripts/backup.sh`, `scripts/migrate_sqlite_to_pg.py` |
 
 ## 11. Docs associées
 

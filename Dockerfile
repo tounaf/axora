@@ -15,6 +15,7 @@ RUN python -m pip install --upgrade pip && \
     python -m pip install -r requirements.txt
 
 COPY --chown=app:app src/ ./src/
+COPY --chown=app:app alembic.ini alembic/ ./
 
 ENV PYTHONPATH=/app/src
 

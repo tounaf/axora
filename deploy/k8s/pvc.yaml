@@ -1,10 +1,11 @@
-# PVC des données Axora : /app/data contient
-#   - control.db            → control plane (comptes, billing, audit)
+# PVC des données tenant Axora : /app/data contient
 #   - orgs/<org>/<proj>/    → tenant.db (SQLite métier), manifest.yaml, files/
 #
-# ⚠️ SQLite = accès mono-pod. Garder replicas: 1 (voir deployment.yaml).
-# Pour du multi-réplicas il faudrait migrer le control plane ET les bases
-# tenant vers Postgres — pas encore supporté.
+# Le control plane (comptes, billing, audit) est sur PostgreSQL —
+# voir postgres.yaml (PVC axora-postgres-data séparé).
+#
+# ⚠️ SQLite = accès mono-pod. Garder replicas: 1 (voir deployment.yaml)
+# tant que les tenant.db restent sur ce PVC ReadWriteOnce.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

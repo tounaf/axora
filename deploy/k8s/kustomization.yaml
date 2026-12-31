@@ -10,7 +10,7 @@ resources:
   - deployment.yaml
   - service.yaml
   - ingress.yaml
-  # - postgres.yaml        # optionnel — control plane Postgres
+  - postgres.yaml         # control plane PostgreSQL (recommandé — core SaaS)
   # secret.yaml est généré par scripts/deploy-k8s.sh (gitignoré)
 
 # images:

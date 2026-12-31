@@ -7,8 +7,9 @@ metadata:
     app.kubernetes.io/name: axora
     app.kubernetes.io/component: api
 spec:
-  # SQLite dans /app/data → 1 seule réplique tant que le stockage est
-  # ReadWriteOnce. Ne pas passer à 2+ sans migration Postgres.
+  # Tenant DBs = SQLite dans /app/data sur PVC ReadWriteOnce
+  # → 1 seule réplique tant que le stockage est RWO.
+  # (Le control plane est sur PostgreSQL — voir postgres.yaml.)
   replicas: 1
   strategy:
     type: Recreate   # obligatoire avec PVC RWO : évite 2 pods sur le PVC

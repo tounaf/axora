@@ -46,7 +46,21 @@ HTML_PATH = Path("src/axora/web/index.html")
 
 @app.on_event("startup")
 async def _init_control_plane() -> None:
-    """Create control-plane tables (accounts, billing) at boot."""
+    """Create/migrate control-plane tables (accounts, billing) at boot.
+
+    Alembic est la source de vérité du schéma ; ensure_*_schema reste le
+    fallback si Alembic est indisponible ou échoue.
+    """
+    try:
+        import asyncio
+
+        from axora.platform.migrations import run_control_migrations
+
+        await asyncio.to_thread(run_control_migrations)
+        logger.info("Control plane ready (alembic).")
+        return
+    except Exception:
+        logger.exception("Alembic migrations failed — fallback ensure_*_schema.")
     try:
         from axora.auth.deps import auth_service
         from axora.billing.models import ensure_billing_schema
