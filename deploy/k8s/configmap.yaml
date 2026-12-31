@@ -8,8 +8,9 @@ metadata:
     app.kubernetes.io/name: axora
 data:
   AUTH_REQUIRED: "true"
-  # Control plane : SQLite dans le PVC /app/data (control.db créé au boot).
-  # Alternative : postgresql+psycopg://user:pass@postgres.axora.svc:5432/axora
+  # Control plane : PostgreSQL recommandé (voir postgres.yaml — base axora_control).
+  # Recommandé : postgresql://axora:PASSWORD@axora-postgres.axora.svc:5432/axora_control
+  # Fallback dev : sqlite+aiosqlite:////app/data/control.db
   CONTROL_PLANE_DATABASE_URL: "sqlite+aiosqlite:////app/data/control.db"
   PYTHONPATH: "/app/src"
   # --- À adapter à votre déploiement ---

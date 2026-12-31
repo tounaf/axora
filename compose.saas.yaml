@@ -4,15 +4,16 @@
 # Persiste TOUTES les données dans ./data (bind mount) :
 #   - data/orgs/**/tenant.db  → bases métier des projets (SQLite par tenant)
 #   - data/orgs/**/manifest.yaml → modèles sémantiques
-#   - data/control.db         → control plane (comptes, billing, audit)
-# Sans ce volume, un `docker compose down` ou un rebuild perd tout.
+# Control plane → Postgres (service `db` de compose.yaml, base axora_control
+# créée par deploy/postgres/initdb). Fallback possible : sqlite+aiosqlite
+# dans ./data/control.db en settant CONTROL_PLANE_DATABASE_URL explicitement.
 
 services:
   api:
     volumes:
       - ${AXORA_DATA_DIR:-./data}:/app/data
     environment:
-      # Control plane sur SQLite dans le volume (backup = copier ./data).
-      # Alternative prod : postgresql+psycopg://user:pass@db:5432/axora
-      CONTROL_PLANE_DATABASE_URL: ${CONTROL_PLANE_DATABASE_URL:-sqlite+aiosqlite:////app/data/control.db}
+      # Control plane sur Postgres (recommandé — persistant, multi-réplicas).
+      # Override possible via CONTROL_PLANE_DATABASE_URL dans .env.
+      CONTROL_PLANE_DATABASE_URL: ${CONTROL_PLANE_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${CONTROL_PLANE_DB_NAME:-axora_control}}
       AUTH_REQUIRED: "true"

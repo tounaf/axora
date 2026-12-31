@@ -12,8 +12,8 @@ Axora est un SaaS **multi-tenant à deux niveaux de base de données** :
 
 ```
 ┌──────────────────────────┐         ┌──────────────────────────────┐
-│   CONTROL PLANE (SQLite) │         │   TENANT DB (SQLite × N)     │
-│   data/control.db        │         │   data/orgs/<org>/<proj>/    │
+│  CONTROL PLANE (Postgres)│         │   TENANT DB (SQLite × N)     │
+│  base axora_control      │         │   data/orgs/<org>/<proj>/    │
 │                          │         │   tenant.db                  │
 │  comptes, orgs, projets, │         │  conversations, messages,    │
 │  billing, paiements,     │         │  fichiers, tables métier     │
@@ -26,7 +26,8 @@ Axora est un SaaS **multi-tenant à deux niveaux de base de données** :
 ```
 
 - **Control plane** : tout ce qui est *transverse* — identité, tenancy,
-  facturation, gouvernance. Une seule base, tous les tenants.
+  facturation, gouvernance. **PostgreSQL** (base `axora_control`), tous
+  les tenants. Fallback dev/tests : SQLite via `CONTROL_PLANE_DATABASE_URL`.
 - **Tenant DB** : une base SQLite **par projet** — données métier
   isolées physiquement, un manifeste YAML décrit le schéma métier.
 
@@ -42,7 +43,7 @@ flowchart LR
         AGENT[AgentRuntime<br/>par projet]
         BILL[BillingService<br/>crédits]
     end
-    subgraph CP["Control Plane — data/control.db"]
+    subgraph CP["Control Plane — PostgreSQL axora_control"]
         ACC[(accounts)]
         ORGS[(organizations<br/>projects)]
         BIL[(subscriptions<br/>credit_ledger<br/>plan_limits)]
@@ -124,7 +125,7 @@ provisionne/révoque automatiquement la clé à l'upgrade/downgrade.
 
 - Postgres dédié requis pour virtual keys/budgets persistants
 - Version `main-stable` — à épingler en prod
-- Clés `llm_credentials` en clair dans SQLite (chiffrement = backlog)
+- Clés `llm_credentials` en clair dans PostgreSQL (chiffrement = backlog)
 - Budget par **plan**, pas par tenant (override manuel possible)
 
 → Détail complet : [axora_5.3-LiteLLM_Proxy_POC.md](axora_5.3-LiteLLM_Proxy_POC.md)
@@ -345,7 +346,7 @@ sequenceDiagram
     participant API as FastAPI :8018
     participant AUTH as Auth (cookie JWT)
     participant ORG as OrgService
-    participant CP as control.db
+    participant CP as PostgreSQL
     participant TDB as tenant.db (projet)
 
     U->>API: POST /api/v1/chat {message, project_id?}
@@ -387,7 +388,7 @@ sequenceDiagram
     participant API as FastAPI
     participant AUTH as AuthService
     participant OIDC as Google OIDC
-    participant DB as control.db
+    participant DB as PostgreSQL
 
     alt Login password
         U->>FE: email + password
@@ -487,15 +488,21 @@ flowchart TD
 
 ## 8. Persistance & exploitation
 
-| Donnée | Chemin | Risque |
+| Donnée | Chemin / emplacement | Risque |
 |---|---|---|
-| Control DB | `data/control.db` | **persistante** (hors /tmp depuis le 31/12 — incident documenté §8) |
+| Control DB | **PostgreSQL** base `axora_control` (conteneur `axora_db`, volume `axora-postgres-data`) | **persistante** — survit aux reboots et au nettoyage `/tmp` |
 | Tenant DBs | `data/orgs/<org>/<proj>/tenant.db` | données métier, gitignorées |
 | Secrets | `.env` (gitignoré) | `LITELLM_MASTER_KEY`, `AUTH_SECRET_KEY`, clés providers |
 
-Déploiement : `compose.saas.yaml` (prod-like) utilise
-`CONTROL_PLANE_DATABASE_URL=sqlite+aiosqlite:////app/data/control.db`
-→ volume `./data` persisté. K8s : `deploy/k8s/` avec PVC.
+`CONTROL_PLANE_DATABASE_URL` accepte `postgresql://…` (mappé
+automatiquement vers `postgresql+psycopg://` — driver async psycopg3,
+déjà présent via `psycopg[binary]`) ou `sqlite+aiosqlite:///…` pour le
+dev local et les tests (fixtures `tmp_path`).
+
+Déploiement : `compose.saas.yaml` pointe par défaut vers le service `db`
+(postgres:17-alpine) — la base `axora_control` est créée au premier boot
+par `deploy/postgres/initdb/01-axora-control.sql`. K8s : `deploy/k8s/`
+avec `postgres.yaml` optionnel + PVC.
 
 ---
 
@@ -514,11 +521,10 @@ survécu — les IDs org/projet sont encodés dans les chemins.
    `dir_path`/`db_url`/`manifest_path` = **anciens chemins absolus**
    (données intactes, zéro copie)
 3. Plans/crédits réattribués, clés LiteLLM re-provisionnées
-4. **Fix structurel** : DB déplacée vers `data/control.db` +
-   `CONTROL_PLANE_DATABASE_URL` dans `.env` + `.gitignore`
-
-**Leçon** : SQLite fichier = pas de sauvegarde. Backlog :
-`backup.sh` quotidien ou migration Postgres (multi-réplicas).
+4. **Fix structurel** : DB déplacée vers `data/control.db` puis
+   **migration PostgreSQL** (`scripts/migrate_sqlite_to_pg.py`, 50 lignes,
+   ordre FK-safe, refus si tables cibles non vides) — le control plane
+   n'est plus un fichier volatile
 
 ---
 
